@@ -1,0 +1,18 @@
+# Prod overrides. The pipeline sets the image tag; secrets come from the Secret audit-env (AUDIT_ENV).
+replicaCount: 1
+
+env:
+  APP_ENV: production
+  LOG_LEVEL: info
+  # The issuer is the identity provider's public address as the browser sees it (https://<public host>/realms/chance),
+  # set by the deploy pipeline from the organization variable PUBLIC_HOST (host-values in the repository's ci-cd.yml);
+  # leave it empty here. Without it a deploy stops at start with "AUTH_ISSUER is required" instead of rejecting every
+  # token (another "iss" is a 401).
+  AUTH_ISSUER: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    memory: 256Mi

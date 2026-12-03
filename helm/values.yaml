@@ -1,0 +1,69 @@
+# Defaults, safe for a local cluster; values-dev.yaml and values-prod.yaml override them. The pipeline sets
+# image.repository and image.tag (sha-<commit>) with --set-string; secrets never go into values.
+
+image:
+  repository: docker.io/example/audit
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# One replica is enough, but more are allowed: appends to one tenant's log are serialized by a PostgreSQL advisory lock
+# per tenant, and every event is recorded once however many Pods consume (the inbox and the unique event id).
+replicaCount: 1
+
+service:
+  port: 8080
+
+# The only secret setting, DATABASE_URL, comes from this Secret as an environment variable. The pipeline creates it from
+# the organization secret AUDIT_ENV; it is optional so the chart renders without it (a Pod without a required setting
+# stops at start with a message that names it).
+existingSecret: audit-env
+
+# Non-secret settings, rendered into a ConfigMap (every value a string). README.md describes each key.
+env:
+  # audit consumes events and publishes none, and it calls no other service: besides NATS the only address is the
+  # identity provider's key set.
+  APP_ENV: production
+  LOG_LEVEL: info
+  NATS_URL: nats://nats:4222
+  AUTH_JWKS_URL: http://identity:8080/realms/chance/protocol/openid-connect/certs
+  AUTH_ISSUER: http://localhost:8081/realms/chance
+  AUTH_AUDIENCE: chance
+  AUTH_ROLES_CLAIM: realm_access.roles
+  AUTH_TENANT_CLAIM: organization
+  DATABASE_POOL_MAX: "5"
+  # Drain after SIGTERM: readiness answers 503 and the Pod keeps serving this long before it closes. Together with the
+  # 10 seconds a close may take it has to fit into terminationGracePeriodSeconds (30 in the Deployment).
+  SHUTDOWN_DELAY_MS: "5000"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    memory: 256Mi
+
+probes:
+  startup:
+    path: /health/startup
+    periodSeconds: 2
+    failureThreshold: 30
+  readiness:
+    path: /health/ready
+    periodSeconds: 10
+    failureThreshold: 3
+  liveness:
+    path: /health/live
+    periodSeconds: 10
+    failureThreshold: 3
+
+# Admits only the API gateway to the HTTP port; needs a network policy engine in the cluster.
+networkPolicy:
+  enabled: false
+  gatewayNamespaceLabels:
+    kubernetes.io/metadata.name: gateway
+  gatewayPodLabels:
+    app.kubernetes.io/name: traefik
+
+# Smoke test of every deploy: asks the readiness endpoint through the Service.
+smokeTest:
+  image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4

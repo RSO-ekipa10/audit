@@ -1,0 +1,4 @@
+# Dev overrides for a local cluster: more logging, the rest as in values.yaml.
+env:
+  APP_ENV: dev
+  LOG_LEVEL: debug

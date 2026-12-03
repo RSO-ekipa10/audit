@@ -33,4 +33,6 @@ npm run lint
 npm run typecheck
 npm test                      # unit and web tests; npm test -- --coverage for the 80 % gate
 npm run build && APP_ENV=local npm start
+docker build -t audit .
+helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```

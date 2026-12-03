@@ -1,0 +1,40 @@
+# Runs after every deploy: the readiness endpoint answers through the Service (it checks the database).
+# A failure rolls the release back.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "audit.fullname" . }}-smoke-test
+  labels:
+    {{- include "audit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: smoke-test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: smoke-test
+      image: {{ .Values.smokeTest.image }}
+      command:
+        - wget
+        - -q
+        - -T
+        - "5"
+        - -O
+        - "-"
+        - "http://{{ include "audit.fullname" . }}:{{ .Values.service.port }}{{ .Values.probes.readiness.path }}"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+      securityContext:
+        {{- include "audit.containerSecurityContext" . | nindent 8 }}

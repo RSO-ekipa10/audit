@@ -1,0 +1,7 @@
+apiVersion: v2
+name: audit
+description: Audit log of Chance (append-only, hash-chained record of every business event, per tenant).
+type: application
+# Bump the chart version with every chart change; the pipeline sets the image tag (sha-<commit>).
+version: 0.1.0
+appVersion: "0.1.0"
