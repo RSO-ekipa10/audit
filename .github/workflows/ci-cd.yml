@@ -1,0 +1,54 @@
+# CI/CD of audit. The steps are in the organization's shared workflow (RSO-ekipa10/.github,
+# .github/workflows/service-ci-cd.yml); this file only says when it runs and with which settings.
+#   pull request   tests and checks (required check "pipeline / test")
+#   push to main   tests, then the image built once and pushed to Docker Hub
+#   manual run     redeploy or roll back to the image of an earlier commit of main (input "sha")
+name: ci-cd
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Redeploy or roll back to the image of this full commit SHA of main (empty = newest commit)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # Pull requests: a newer push cancels the older run. Pushes to main and manual runs on main share one group and
+  # never cancel a running run (a killed "helm upgrade" leaves the release stuck). A manual run on another branch has
+  # its own group and deploys nothing.
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.ref != 'refs/heads/main') && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pipeline:
+    # The caller's job id plus the called job "test" give the check "pipeline / test" the ruleset requires.
+    permissions:
+      contents: read
+      id-token: write # OIDC login to Azure in the deploy job
+    # Pin to the commit SHA of a release tag once the services move off main:
+    #   uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@<40-character SHA> # <tag>
+    uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@main
+    with:
+      service: audit # also the Helm release name and the prefix of the Secret audit-env
+      deploy: false
+      dockerhub-username: ${{ vars.DOCKERHUB_USERNAME }}
+      azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+      sha: ${{ inputs.sha }}
+      # The token issuer depends on the public host; the pipeline fills it in for the prod values.
+      public-host: ${{ vars.PUBLIC_HOST }}
+      host-values: |
+        env.AUTH_ISSUER=https://{host}/realms/chance
+    secrets:
+      # Named secrets only, no "inherit".
+      dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+      azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }} # secrets, so the public logs mask them
+      azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      app-env: ${{ secrets.AUDIT_ENV }} # optional; becomes the Kubernetes Secret audit-env

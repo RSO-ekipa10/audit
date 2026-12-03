@@ -25,6 +25,10 @@ service.
 A production start with a missing or malformed setting stops at once with a message that names every problem (never a
 value). In the cluster the Secret `audit-env` holds `DATABASE_URL`; the other settings are in the chart's ConfigMap.
 
+`AUTH_ISSUER` in `helm/values-prod.yaml` is empty on purpose: its value, `https://<public host>/realms/chance`, comes
+from the pipeline's public host. A deploy without it stops at start with "AUTH_ISSUER is required" (the Pod restarts
+and the deploy rolls back) instead of answering every token with 401.
+
 ## Run and test
 
 ```bash
@@ -36,3 +40,10 @@ npm run build && APP_ENV=local npm start
 docker build -t audit .
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```
+
+## Delivery
+
+Pull requests run lint, type check, tests with coverage and the chart checks; a push to `main` also builds the image
+once and pushes it to Docker Hub. The steps live in the organization's shared workflow; see
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). The Helm deploy to the prod namespace, with its smoke
+test and automatic rollback, is switched off for now (`deploy: false`).

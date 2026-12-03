@@ -1,0 +1,3 @@
+# The pipeline and the deploy definitions change what runs in prod: both team members own them.
+/.github/ @radov02 @DominikkMaximus
+/helm/ @radov02 @DominikkMaximus
