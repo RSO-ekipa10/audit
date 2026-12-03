@@ -85,6 +85,14 @@ describe("problem details", () => {
     expect(notReady.headers["retry-after"]).toBe("5");
   });
 
+  it("answers a malformed URL with a 400 problem whose text does not repeat the URL", async () => {
+    for (const url of ["/%", "/v1/audit/%zz"]) {
+      const response = await get(url);
+      expect(response, url).toMatchObject({ status: 400, body: { code: "bad_request", detail: "The request URL is invalid", instance: url } });
+      expect(response.headers["content-type"]).toContain(PROBLEM);
+    }
+  });
+
   it("hides what an unexpected error says", async () => {
     const response = await get("/_probe/boom", await h.bearer({ roles: ["tenant-admin"], organization: [TENANT_A] }));
     expect(response.status).toBe(500);
