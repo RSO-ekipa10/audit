@@ -1,0 +1,66 @@
+import type { Logger } from "./usecases/ports.js";
+
+/** The longest that closing the server, the consumers and the pool may take, counted after the drain delay. */
+export const SHUTDOWN_TIMEOUT_MS = 10_000;
+
+/** What a shutdown does, step by step. The composition root passes the real steps, the tests pass fakes. */
+export interface ShutdownSteps {
+  /** From now on readiness answers 503; requests are still served. */
+  drain(): void;
+  /** Stops accepting requests and finishes the ones in flight. */
+  closeServer(): Promise<void>;
+  /** Stops the event consumers; each finishes the message it holds and acks or naks it. */
+  stopConsumers(): Promise<void>;
+  /** Ends the database pool, if there is one. */
+  closeDatabase(): Promise<void>;
+}
+
+export interface ShutdownOptions {
+  logger: Logger;
+  /** How long the service keeps working after readiness turned 503, so the load balancer stops sending requests. */
+  delayMs: number;
+  /** Hard limit for the steps after the delay; past it the process exits with 1. Default SHUTDOWN_TIMEOUT_MS. */
+  timeoutMs?: number;
+  /** Ends the process; process.exit in production. */
+  exit: (code: number) => void;
+}
+
+/**
+ * Graceful shutdown on SIGTERM (Kubernetes) or SIGINT (a terminal), in two parts. The drain: readiness answers 503 at
+ * once and the service keeps working for `delayMs`, because the load balancer needs a moment to stop sending requests
+ * (without it, requests that arrive while the server closes fail with 502). Then the steps, one after the other: stop
+ * accepting requests, finish the ones in flight, stop the consumers, close the pool. A timer started with the drain
+ * exits with 1 when all of it takes longer than `delayMs` plus `timeoutMs`, and it never keeps the process alive. A failing step exits with 1 as well and the steps after it do not run. A second signal changes nothing.
+ *
+ * The dependencies come in as arguments, so the order and the timing can be tested with fake timers.
+ */
+export function createShutdown(steps: ShutdownSteps, options: ShutdownOptions): (signal: string) => Promise<void> {
+  const { logger, delayMs, exit } = options;
+  const timeoutMs = options.timeoutMs ?? SHUTDOWN_TIMEOUT_MS;
+  let started = false;
+
+  return async (signal) => {
+    if (started) return;
+    started = true;
+    steps.drain();
+    logger.info({ signal, delayMs }, "Shutting down: the readiness probe now answers 503");
+    const hardExit = setTimeout(() => {
+      logger.error({}, "Shutdown took too long; exiting");
+      exit(1);
+    }, delayMs + timeoutMs);
+    hardExit.unref();
+    try {
+      if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      await steps.closeServer();
+      await steps.stopConsumers();
+      await steps.closeDatabase();
+      logger.info({}, "Stopped");
+      clearTimeout(hardExit);
+      exit(0);
+    } catch (error) {
+      logger.error({ err: error }, "Shutdown failed");
+      clearTimeout(hardExit);
+      exit(1);
+    }
+  };
+}

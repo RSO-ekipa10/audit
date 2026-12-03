@@ -1,0 +1,11 @@
+// Production build: src/ into dist/ as ES modules for Node.js 24; the tests stay out of dist/.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "sourceMap": true
+  },
+  "include": ["src"]
+}

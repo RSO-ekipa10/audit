@@ -1,0 +1,22 @@
+node_modules/
+dist/
+coverage/
+reports/
+.env
+
+# Secrets and machine-local settings
+.env.*
+!.env.example
+*.pem
+
+# Dependencies and build output
+*.tsbuildinfo
+
+# Logs, editor and OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

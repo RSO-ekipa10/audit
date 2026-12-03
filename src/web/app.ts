@@ -1,0 +1,65 @@
+import Fastify from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import type { Logger as PinoLogger } from "pino";
+import { v7 as uuidv7 } from "uuid";
+import type { AuthOptions } from "./auth.js";
+import { frameworkErrorHandler, registerProblemHandlers } from "./problems.js";
+import { registerHealthRoutes } from "./routes/health.js";
+import type { HealthChecks } from "./routes/health.js";
+
+export interface WebDeps {
+  logger: PinoLogger;
+  auth: AuthOptions;
+  health: HealthChecks;
+}
+
+export interface RegisteredRoute {
+  method: string;
+  url: string;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Every registered route, for the contract tests. */
+    registeredRoutes: RegisteredRoute[];
+  }
+}
+
+// Letters, digits and a few separators: a client cannot smuggle anything odd into logs and headers.
+const CORRELATION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** Builds the Fastify application without starting it; the tests drive it with app.inject. */
+export function buildApp(deps: WebDeps): FastifyInstance {
+  const logger: FastifyBaseLogger = deps.logger;
+  const app: FastifyInstance = Fastify({
+    loggerInstance: logger,
+    genReqId: () => uuidv7(),
+    exposeHeadRoutes: false,
+    bodyLimit: 16 * 1024,
+    frameworkErrors: frameworkErrorHandler,
+    ajv: { customOptions: { allErrors: true, removeAdditional: false, coerceTypes: "array" } },
+  });
+
+  const registeredRoutes: RegisteredRoute[] = [];
+  app.decorate("registeredRoutes", registeredRoutes);
+  app.addHook("onRoute", (route) => {
+    for (const method of [route.method].flat()) registeredRoutes.push({ method, url: route.url });
+  });
+
+  app.decorateRequest("auth", null);
+  app.decorateRequest("correlationId", "");
+
+  // Correlation: keep the caller's X-Correlation-Id or make one, send it back and bind it to the request logger.
+  app.addHook("onRequest", (request, reply, done) => {
+    const sent = request.headers["x-correlation-id"];
+    request.correlationId = typeof sent === "string" && CORRELATION_ID.test(sent) ? sent : uuidv7();
+    reply.header("x-correlation-id", request.correlationId);
+    request.log = reply.log = request.log.child({ correlationId: request.correlationId });
+    done();
+  });
+
+  registerProblemHandlers(app);
+  registerHealthRoutes(app, deps.health);
+
+  return app;
+}
