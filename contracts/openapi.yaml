@@ -1,0 +1,384 @@
+openapi: 3.1.0
+info:
+  title: Chance audit API
+  version: 0.1.0
+  description: |
+    Chance's audit log: per tenant, an append-only record of every business event the other services publish, for the
+    tenant admin to read. Only events fill the log; no endpoint here writes.
+
+    - Every endpoint but the health probes needs a bearer JWT of the identity provider with the tenant role
+      `tenant-admin` (see `bearerAuth`). The caller's tenant comes from the token alone: no path, query or header
+      names a tenant, so an admin reads their own tenant's log and no other.
+    - Errors are RFC 9457 `application/problem+json`: `401` for a token that does not hold, `403` for one without the
+      role `tenant-admin` or without a tenant.
+    - A SHA-256 hash chains each entry to the one before (`contracts/README.md`); `GET /v1/audit/verify` recomputes
+      the chain of the caller's tenant.
+    - The gateway routes the prefix `/v1/audit`, never the health paths.
+servers:
+  - url: http://localhost:8080
+    description: A local run
+tags:
+  - name: Audit
+    description: The log of the caller's tenant
+  - name: Health
+    description: Kubernetes probes
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/audit:
+    get:
+      tags: [Audit]
+      operationId: listAuditEntries
+      summary: The entries of the caller's tenant, newest first
+      description: |
+        Tenant admin only. Entries come by `seq`, highest first, and every parameter given filters them (all together).
+        A page holds at most `limit` entries; when older ones follow, `nextCursor` is set, and passed back as `cursor`
+        it gives the next page. The cursor is a position in `seq`, so entries appended while a client pages do not
+        shift the pages still to come. An event type audit has never seen is listed like any other.
+      parameters:
+        - name: type
+          in: query
+          required: false
+          description: |
+            The exact event type, e.g. `si.chance.markets.MarketOpened.v1`. Several types match any of them: repeat the
+            parameter (`type=a&type=b`) or separate them with commas (`type=a,b`); 20 types at most.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 20
+            items:
+              type: string
+              minLength: 1
+              maxLength: 255
+        - name: from
+          in: query
+          required: false
+          description: Only entries that occurred at this time or later (`occurredAt`; ISO 8601 with a zone)
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Only entries that occurred at this time or earlier (`occurredAt`; ISO 8601 with a zone)
+          schema:
+            type: string
+            format: date-time
+        - name: correlationId
+          in: query
+          required: false
+          description: Only the entries of one business operation, e.g. a market's resolution and the payouts after it
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - name: actor
+          in: query
+          required: false
+          description: Only the entries this user caused (the entry's `actor`)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - name: subject
+          in: query
+          required: false
+          description: "Only the entries about this id (the entry's `subject`: a market, deposit, withdrawal, user or the tenant)"
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/audit/verify:
+    get:
+      tags: [Audit]
+      operationId: verifyAuditChain
+      summary: Recompute the hash chain of the caller's tenant
+      description: |
+        Tenant admin only. Reads the tenant's entries in `seq` order and checks three things: the numbers run 1, 2, 3
+        without a gap; each entry names the previous entry's hash (the first one the genesis hash, 64 zeros); each
+        stored hash is the hash of its entry's fields. The answer says whether the chain holds (`valid`), how many
+        entries were read (`entries`, all of them, those after the first wrong one too) and the `seq` of the first
+        wrong entry (`brokenAtSeq`; after a removed entry, the one that follows the gap), or null. Entries cut off at
+        the end leave no trace here: keep the newest entry's `hash` somewhere else to notice that.
+      responses:
+        '200':
+          description: The result, a broken chain included
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /health/startup:
+    get:
+      tags: [Health]
+      operationId: healthStartup
+      summary: Startup probe
+      description: Up once the migrations are applied and the service listens.
+      security: []
+      responses:
+        '200':
+          description: Started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /health/ready:
+    get:
+      tags: [Health]
+      operationId: healthReady
+      summary: Readiness probe
+      description: |
+        Pings the service's own database (an in-memory store is always ready). The broker is not asked: audit serves
+        its log while the broker is away. From SIGTERM until the process exits the answer is 503, so the load balancer
+        stops sending requests before the server closes.
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: The database does not answer (`not_ready`), or the service is shutting down (`shutting_down`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /health/live:
+    get:
+      tags: [Health]
+      operationId: healthLive
+      summary: Liveness probe
+      description: The process only; it never asks the database.
+      security: []
+      responses:
+        '200':
+          description: Alive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        A JWT of the identity provider, checked against its JWKS (signature, issuer, audience).
+        The token holds exactly one organization: the tenant is its alias in the `organization` claim, and the tenant
+        role (`tenant-admin` or `trader`) is the one group of that organization in `organization.<alias>.groups`
+        (`/tenant-admin` or `/trader`). `platform-admin` is a realm role in the realm roles claim; a `tenant-admin` or
+        `trader` realm role is ignored. The audit endpoints need `tenant-admin`.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Entries per page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The opaque `nextCursor` of the previous page
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+
+  responses:
+    BadRequest:
+      description: A filter, `limit` or `cursor` that is not allowed; `errors` names the fields
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: No bearer token, or one that does not hold
+      headers:
+        WWW-Authenticate:
+          description: The Bearer challenge
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: The token lacks the role `tenant-admin`, or names no tenant
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: |
+        Ask again after `Retry-After` seconds. The code says why: `identity_provider_unavailable` (the identity
+        provider's signing keys cannot be fetched, so the token cannot be checked; it need not be wrong),
+        `tenant_not_ready` (the tenant has no log yet, its TenantCreated is still on the way) or, for
+        `GET /v1/audit/verify` only, `verify_busy` (as many checks run as the service allows at once). A token that is
+        wrong (expired, a bad signature, another issuer or audience, an unknown key id, malformed) is a `401`.
+      headers:
+        Retry-After:
+          description: Seconds to wait before asking again
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          description: A URI reference naming the kind of problem
+          examples: ['urn:chance:problem:validation-failed']
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+          description: The request's path
+        code:
+          type: string
+          description: The problem as a code a program can act on
+          examples: [validation_failed]
+        errors:
+          type: array
+          description: The fields a 400 refused
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [up]
+    Hash:
+      type: string
+      description: A SHA-256 as 64 lower-case hex digits
+      pattern: '^[0-9a-f]{64}$'
+    AuditEntry:
+      type: object
+      description: |
+        One business event as audit recorded it, written once and never changed. It holds ids, no names of people and
+        no e-mail addresses: the events carry none.
+      required: [seq, eventId, eventType, source, subject, actor, occurredAt, recordedAt, correlationId, causationId, payload, prevHash, hash]
+      properties:
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The entry's number in its tenant's log, 1, 2, 3 ... without gaps
+        eventId:
+          type: string
+          description: The CloudEvent id; however often the broker delivers an event, it is one entry
+        eventType:
+          type: string
+          description: The CloudEvent type, e.g. `si.chance.payments.DepositSucceeded.v1`; types audit does not know are recorded too
+        source:
+          type: string
+          description: The CloudEvent source, e.g. `/chance/payments`
+        subject:
+          type: string
+          description: |
+            The event's main id: the first of `marketId`, `depositId`, `withdrawalId`, `userId` and `tenantId` its data
+            holds, in this order; the tenant id when it holds none
+        actor:
+          type: [string, 'null']
+          description: Who caused the event (the first of `actorId`, `userId` and `adminId` in its data), or null
+        occurredAt:
+          type: string
+          format: date-time
+          description: The CloudEvent time; the recording time for an event without one
+        recordedAt:
+          type: string
+          format: date-time
+          description: When audit stored the entry; not part of the hash
+        correlationId:
+          type: [string, 'null']
+          description: Ties the events of one business operation together across services
+        causationId:
+          type: [string, 'null']
+          description: The request that caused the event
+        payload:
+          description: The event's `data` exactly as it arrived; any JSON value
+        prevHash:
+          $ref: '#/components/schemas/Hash'
+          description: The previous entry's `hash`; 64 zeros for `seq` 1
+        hash:
+          $ref: '#/components/schemas/Hash'
+          description: SHA-256 over `prevHash` and the canonical text of the other fields (`contracts/README.md`)
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          description: Newest first
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+        nextCursor:
+          type: [string, 'null']
+          description: The `cursor` of the next, older page; null on the last page
+    VerifyResult:
+      type: object
+      required: [valid, entries, brokenAtSeq]
+      properties:
+        valid:
+          type: boolean
+          description: True when no entry is wrong, a tenant without entries included
+        entries:
+          type: integer
+          minimum: 0
+          description: How many entries the check read
+        brokenAtSeq:
+          type: [integer, 'null']
+          format: int64
+          description: The `seq` of the first wrong entry; null for an intact chain
