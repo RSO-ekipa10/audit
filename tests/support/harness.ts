@@ -4,8 +4,10 @@ import { MemoryStore } from "../../src/adapters/memory/memory-store.js";
 import { parseReceivedEvent } from "../../src/domain/envelope.js";
 import type { ReceivedEvent } from "../../src/domain/envelope.js";
 import { createLogger } from "../../src/logger.js";
+import { createUseCases } from "../../src/usecases/application.js";
 import { NotFound, TenantNotReady, ValidationFailed } from "../../src/usecases/errors.js";
 import type { Clock, Logger, UseCaseDeps } from "../../src/usecases/ports.js";
+import { recordEventHandler } from "../../src/usecases/record-event.js";
 import { buildApp } from "../../src/web/app.js";
 import { authenticate, requireAuth, requireTenantAdmin } from "../../src/web/auth.js";
 import type { AuthOptions } from "../../src/web/auth.js";
@@ -75,13 +77,22 @@ export class RecordingLogger implements Logger {
   }
 }
 
-/** The in-memory store, a test clock and a recording logger: what the use cases depend on, without a web application. */
+/** The use cases over the in-memory store, a test clock and a recording logger, without a web application. */
 export function createCore() {
   const store = new MemoryStore();
   const clock = new TestClock();
   const events = new RecordingLogger();
   const deps: UseCaseDeps = { store, clock, logger: events };
-  return { store, clock, events, deps };
+  const handler = recordEventHandler(deps, "audit-test");
+  return {
+    store,
+    clock,
+    events,
+    deps,
+    useCases: createUseCases(deps),
+    /** What a broker message turns into: the consumer's handling of a whole CloudEvent (see cloudEvent). */
+    record: (envelope: Record<string, unknown>): Promise<void> => handler(parseOrFail(envelope)),
+  };
 }
 
 /**
@@ -89,7 +100,7 @@ export function createCore() {
  * exercise the guards and the error mapping before the real routes exist.
  */
 export async function createHarness(options: { probes?: boolean; pingFails?: boolean } = {}) {
-  const { store, clock, events, deps } = createCore();
+  const { store, clock, events, deps, useCases, record } = createCore();
   const keys = await createTestKeys();
   const logLines: string[] = [];
   // The key resolver can be made to fail like a JWKS download that does not work (see failKeys).
@@ -140,8 +151,10 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
     store,
     clock,
     deps,
+    useCases,
     /** What the use cases logged. */
     events,
+    record,
     keys,
     logLines,
     bearer,
