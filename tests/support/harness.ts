@@ -1,5 +1,7 @@
 import { Writable } from "node:stream";
 import type { JWTVerifyGetKey } from "jose";
+import { parseReceivedEvent } from "../../src/domain/envelope.js";
+import type { ReceivedEvent } from "../../src/domain/envelope.js";
 import { createLogger } from "../../src/logger.js";
 import { NotFound, TenantNotReady, ValidationFailed } from "../../src/usecases/errors.js";
 import type { Logger } from "../../src/usecases/ports.js";
@@ -10,6 +12,42 @@ import { AUDIENCE, ISSUER, createTestKeys } from "./tokens.js";
 
 export const TENANT_A = "018f3c1e-7a00-7000-8000-0000000000aa";
 export const TENANT_B = "018f3c1e-7a00-7000-8000-0000000000bb";
+export const MARKET_ID = "018f3c1e-7a00-7000-8000-0000000000c1";
+export const EVENT_TIME = new Date("2026-11-01T10:00:00.000Z");
+
+/** Event id number n, shaped like the publishers' UUIDv7. */
+export const eventId = (n: number): string => `018f3c1e-7a00-7000-8000-${String(n).padStart(12, "0")}`;
+
+/** A CloudEvent as a publisher sends it, i.e. the parsed body of a NATS message; `overrides` replace attributes. */
+export function cloudEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    specversion: "1.0",
+    id: eventId(1),
+    type: "si.chance.markets.MarketOpened.v1",
+    source: "/chance/markets",
+    subject: `market/${MARKET_ID}`,
+    time: EVENT_TIME.toISOString(),
+    datacontenttype: "application/json",
+    tenantid: TENANT_A,
+    correlationid: "corr-1",
+    causationid: "req-1",
+    data: { marketId: MARKET_ID, question: "Will it snow?", version: 1 },
+    ...overrides,
+  };
+}
+
+/** The first event of every tenant. */
+export const tenantCreated = (tenantId: string, n = 1): Record<string, unknown> =>
+  cloudEvent({ id: eventId(n), type: "si.chance.tenants.TenantCreated.v1", source: "/chance/tenants", subject: `tenant/${tenantId}`, tenantid: tenantId, data: { tenantId, name: "Acme" } });
+
+function parseOrFail(envelope: Record<string, unknown>): ReceivedEvent {
+  const event = parseReceivedEvent(envelope);
+  if (event === null) throw new Error("The parser refused a test event");
+  return event;
+}
+
+/** cloudEvent(overrides) after the parser; a refusal fails the test. */
+export const receivedEvent = (overrides: Record<string, unknown> = {}): ReceivedEvent => parseOrFail(cloudEvent(overrides));
 
 /** Keeps every log call, so a test can look at what was logged. */
 export class RecordingLogger implements Logger {
