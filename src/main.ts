@@ -1,12 +1,15 @@
 import { createRemoteJWKSet } from "jose";
 import type pg from "pg";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
+import { NatsEventConsumer } from "./adapters/nats/nats-event-consumer.js";
 import { runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import { createShutdown } from "./shutdown.js";
 import type { Logger, Store } from "./usecases/ports.js";
+import { streamHandlers } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
 
 // Composition root: configuration -> adapters -> use cases -> web application. Nothing else wires things together.
@@ -55,6 +58,17 @@ async function main(): Promise<void> {
     logger.warn({}, "DATABASE_URL is not set: the log stays in memory (APP_ENV=local)");
     store = new MemoryStore();
   }
+  const deps = { store, clock: systemClock, logger };
+
+  // Every event of the four streams becomes an entry. Without NATS (local only) nothing arrives and the log stays empty.
+  const consumer =
+    config.natsUrl === null
+      ? null
+      : new NatsEventConsumer(
+          config.natsUrl,
+          logger,
+          streamHandlers(deps).map(({ stream, handler }) => ({ stream: stream.stream, durable: stream.consumer, filterSubject: stream.subjects, handler })),
+        );
 
   // True from the first SIGTERM on; the readiness probe reads it.
   let shuttingDown = false;
@@ -71,6 +85,7 @@ async function main(): Promise<void> {
     health: { ping: () => store.ping(), isDraining: () => shuttingDown },
   });
   await app.listen({ host: "0.0.0.0", port: config.port });
+  consumer?.start();
 
   // Graceful shutdown (SIGTERM from Kubernetes, SIGINT from a terminal); order and timing are in src/shutdown.ts.
   const shutdown = createShutdown(
@@ -81,7 +96,10 @@ async function main(): Promise<void> {
       closeServer: async () => {
         await app.close();
       },
-      stopConsumers: () => Promise.resolve(),
+      // The message in hand is finished and acknowledged first; the rest stays on the broker for the next instance.
+      stopConsumers: async () => {
+        await consumer?.stop();
+      },
       closeDatabase: async () => {
         await pool?.end();
       },

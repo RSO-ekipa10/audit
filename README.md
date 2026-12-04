@@ -29,6 +29,23 @@ DM-14), `prev_hash` and `hash`.
 - **No gaps in `seq`.** An append takes a PostgreSQL advisory lock for its tenant, reads the end of the chain and inserts
   the next entry in one transaction, so concurrent appends to a tenant line up one after the other.
 
+## Events
+
+One durable consumer per stream reads `TENANTS`, `PAYMENTS`, `MARKETS` and `TRADING` (subjects `chance.<service>.>`;
+consumers `audit-tenants`, `audit-payments`, `audit-markets`, `audit-trading`) and records every event that has a valid
+CloudEvents envelope (`id`, `type`, `source`, `tenantid`), whatever its type. The entry and its inbox row
+(`shared.inbox`) commit together and the message is acknowledged after that, so a redelivery changes nothing. A message
+that is no valid envelope is terminated and logged without its body. A stream that does not exist yet is logged and
+tried again while the service starts and serves the log.
+
+`TenantCreated` on `TENANTS` creates the tenant's schema in the consumer's transaction and is its first entry; on any
+other stream it is an ordinary event, so no publisher but tenants can make audit open a log. An event of a tenant
+without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 s) and comes again after its
+`TenantCreated`; until then the API answers `503 tenant_not_ready` with `Retry-After: 5`.
+
+Several Pods may run: the advisory lock lines up a tenant's appends, and the inbox and the unique event id keep every
+event to one entry.
+
 ## Configuration
 
 | Variable | Meaning |

@@ -16,6 +16,8 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
     "fastify": "^5.12.8",
     "jose": "^6.2.16",
     "pg": "^8.23.1",
