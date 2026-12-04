@@ -1,0 +1,58 @@
+import { parseReceivedEvent } from "../../domain/envelope.js";
+import { TenantNotReady } from "../../usecases/errors.js";
+import type { ConsumedEventHandler, Logger } from "../../usecases/ports.js";
+
+// One message from the broker, whatever the broker: parse it, hand it to the use case, and acknowledge only once the use
+// case is done, i.e. its transaction committed. Nothing gets lost that way: a crash between the commit and the ack means a
+// redelivery, and the inbox row written with the entry makes that redelivery change nothing.
+
+/** What this module needs of a JetStream message. */
+export interface Delivery {
+  data: Uint8Array;
+  subject: string;
+  /** 1 on the first delivery. */
+  deliveryCount: number;
+  ack(): void;
+  nak(delayMs?: number): void;
+  term(reason?: string): void;
+}
+
+/** acked: recorded. retry: the handler failed; the broker delivers it again later. dropped: it can never be recorded. */
+export type DeliveryResult = "acked" | "retry" | "dropped";
+
+export const RETRY_BASE_MS = 1000;
+export const RETRY_MAX_MS = 30_000;
+
+/** The wait before the next delivery after the n-th failed one: 1 s, 2 s, 4 s ... at most 30 s. */
+export const retryDelayMs = (deliveryCount: number): number => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(Math.max(deliveryCount - 1, 0), 10));
+
+// Only the subject and the reason are logged, never the body: it is no valid event and could hold anything.
+function drop(delivery: Delivery, logger: Logger, why: string): DeliveryResult {
+  logger.error({ subject: delivery.subject }, `${why}; dropping it`);
+  delivery.term(why);
+  return "dropped";
+}
+
+export async function handleDelivery(delivery: Delivery, handler: ConsumedEventHandler, logger: Logger): Promise<DeliveryResult> {
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder().decode(delivery.data));
+  } catch {
+    return drop(delivery, logger, "A consumed message is no JSON");
+  }
+  const event = parseReceivedEvent(json);
+  if (event === null) return drop(delivery, logger, "A consumed message is no CloudEvent with an id, a type, a source, a tenant and storable text");
+  try {
+    await handler(event);
+  } catch (error) {
+    // Never given up: the event records something that happened. A tenant whose TenantCreated is still to come and a
+    // database outage both pass, and the messages behind it go on meanwhile.
+    const fields = { eventId: event.id, subject: delivery.subject, deliveryCount: delivery.deliveryCount };
+    if (error instanceof TenantNotReady) logger.info({ ...fields, tenantId: error.tenantId }, "The tenant of a consumed event has no log yet; it comes again");
+    else logger.warn({ ...fields, err: error }, "Recording a consumed event failed; it comes again");
+    delivery.nak(retryDelayMs(delivery.deliveryCount));
+    return "retry";
+  }
+  delivery.ack();
+  return "acked";
+}

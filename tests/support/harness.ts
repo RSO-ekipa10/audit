@@ -1,8 +1,13 @@
 import { Writable } from "node:stream";
 import type { JWTVerifyGetKey } from "jose";
+import { MemoryStore } from "../../src/adapters/memory/memory-store.js";
+import { parseReceivedEvent } from "../../src/domain/envelope.js";
+import type { ReceivedEvent } from "../../src/domain/envelope.js";
 import { createLogger } from "../../src/logger.js";
+import { createUseCases } from "../../src/usecases/application.js";
 import { NotFound, TenantNotReady, ValidationFailed } from "../../src/usecases/errors.js";
-import type { Logger } from "../../src/usecases/ports.js";
+import type { Clock, Logger, UseCaseDeps } from "../../src/usecases/ports.js";
+import { recordEventHandler } from "../../src/usecases/record-event.js";
 import { buildApp } from "../../src/web/app.js";
 import { authenticate, requireAuth, requireTenantAdmin } from "../../src/web/auth.js";
 import type { AuthOptions } from "../../src/web/auth.js";
@@ -10,6 +15,53 @@ import { AUDIENCE, ISSUER, createTestKeys } from "./tokens.js";
 
 export const TENANT_A = "018f3c1e-7a00-7000-8000-0000000000aa";
 export const TENANT_B = "018f3c1e-7a00-7000-8000-0000000000bb";
+export const MARKET_ID = "018f3c1e-7a00-7000-8000-0000000000c1";
+export const EVENT_TIME = new Date("2026-11-01T10:00:00.000Z");
+
+/** Event id number n, shaped like the publishers' UUIDv7. */
+export const eventId = (n: number): string => `018f3c1e-7a00-7000-8000-${String(n).padStart(12, "0")}`;
+
+/** A CloudEvent as a publisher sends it, i.e. the parsed body of a NATS message; `overrides` replace attributes. */
+export function cloudEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    specversion: "1.0",
+    id: eventId(1),
+    type: "si.chance.markets.MarketOpened.v1",
+    source: "/chance/markets",
+    subject: `market/${MARKET_ID}`,
+    time: EVENT_TIME.toISOString(),
+    datacontenttype: "application/json",
+    tenantid: TENANT_A,
+    correlationid: "corr-1",
+    causationid: "req-1",
+    data: { marketId: MARKET_ID, question: "Will it snow?", version: 1 },
+    ...overrides,
+  };
+}
+
+/** The first event of every tenant. */
+export const tenantCreated = (tenantId: string, n = 1): Record<string, unknown> =>
+  cloudEvent({ id: eventId(n), type: "si.chance.tenants.TenantCreated.v1", source: "/chance/tenants", subject: `tenant/${tenantId}`, tenantid: tenantId, data: { tenantId, name: "Acme" } });
+
+function parseOrFail(envelope: Record<string, unknown>): ReceivedEvent {
+  const event = parseReceivedEvent(envelope);
+  if (event === null) throw new Error("The parser refused a test event");
+  return event;
+}
+
+/** cloudEvent(overrides) after the parser; a refusal fails the test. */
+export const receivedEvent = (overrides: Record<string, unknown> = {}): ReceivedEvent => parseOrFail(cloudEvent(overrides));
+
+/** A clock that stands still until a test moves it. */
+export class TestClock implements Clock {
+  constructor(private current = EVENT_TIME) {}
+  now(): Date {
+    return new Date(this.current);
+  }
+  advanceMs(ms: number): void {
+    this.current = new Date(this.current.getTime() + ms);
+  }
+}
 
 /** Keeps every log call, so a test can look at what was logged. */
 export class RecordingLogger implements Logger {
@@ -25,11 +77,30 @@ export class RecordingLogger implements Logger {
   }
 }
 
+/** The use cases over the in-memory store, a test clock and a recording logger, without a web application. */
+export function createCore() {
+  const store = new MemoryStore();
+  const clock = new TestClock();
+  const events = new RecordingLogger();
+  const deps: UseCaseDeps = { store, clock, logger: events };
+  const handler = recordEventHandler(deps, "audit-test");
+  return {
+    store,
+    clock,
+    events,
+    deps,
+    useCases: createUseCases(deps),
+    /** What a broker message turns into: the consumer's handling of a whole CloudEvent (see cloudEvent). */
+    record: (envelope: Record<string, unknown>): Promise<void> => handler(parseOrFail(envelope)),
+  };
+}
+
 /**
- * The web application with real JWT verification against a local key. With `probes`, routes that exist only in tests
+ * The web application over the in-memory store, with real JWT verification against a local key. With `probes`, routes that exist only in tests
  * exercise the guards and the error mapping before the real routes exist.
  */
 export async function createHarness(options: { probes?: boolean; pingFails?: boolean } = {}) {
+  const { store, clock, events, deps, useCases, record } = createCore();
   const keys = await createTestKeys();
   const logLines: string[] = [];
   // The key resolver can be made to fail like a JWKS download that does not work (see failKeys).
@@ -49,7 +120,7 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
   const app = buildApp({
     logger: createLogger("info", sink),
     auth,
-    health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : Promise.resolve()), isDraining: () => draining },
+    health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining },
   });
   if (options.probes) {
     const onRequest = authenticate(auth);
@@ -77,6 +148,13 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
 
   return {
     app,
+    store,
+    clock,
+    deps,
+    useCases,
+    /** What the use cases logged. */
+    events,
+    record,
     keys,
     logLines,
     bearer,
