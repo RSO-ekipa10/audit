@@ -1,0 +1,175 @@
+asyncapi: 3.0.0
+info:
+  title: Chance audit events (consumed)
+  version: 0.1.0
+  description: |
+    audit reads the business events of the other services from NATS JetStream and publishes none. Each event belongs
+    to its publisher's contract (`tenants/contracts/asyncapi.yaml`, `payments/contracts/asyncapi.yaml`,
+    `markets/contracts/asyncapi.yaml` and trading's); audit looks only at the CloudEvents envelope, so this file
+    describes the envelope and the channels, not each event's data.
+
+    - CloudEvents 1.0 in structured JSON mode: the message body is the whole CloudEvent.
+    - One durable pull consumer per stream with explicit acknowledgement, named `audit-<service>` (`audit-tenants`,
+      `audit-payments`, `audit-markets`, `audit-trading`). A message is acknowledged once its entry is committed to
+      the tenant's log, and the event id is stored in the same transaction (an inbox), so a redelivered message
+      changes nothing.
+    - A stream that is not there yet is logged and asked for again; the service starts without it.
+    - Every event with a valid envelope is recorded, **whatever its type**: an unknown type is kept with its data as
+      it arrived, so another service's new event needs no change here. A message that is no CloudEvent with
+      `specversion` `1.0`, an `id`, a `type`, a `source` and a UUID `tenantid`, or whose data a database cannot keep
+      (a NUL character in a text, nesting deeper than 64 levels), is logged and terminated: it never comes again.
+    - `TenantCreated` (stream `TENANTS`) makes the tenant's schema and becomes its first entry. An event of a tenant
+      without a schema yet is acknowledged negatively with a delay, so it comes again once `TenantCreated` is done.
+    - A tenant's events are appended one at a time, in the order audit handles them; the correlation id ties the
+      events of one business operation together.
+defaultContentType: application/json
+servers:
+  nats:
+    host: nats:4222
+    protocol: nats
+    description: NATS with JetStream under its Kubernetes service name (localhost:4222 in a local run)
+
+channels:
+  tenants:
+    address: chance.tenants.{event}.{tenantId}
+    description: |
+      Stream `TENANTS`, subjects `chance.tenants.>`, from tenants. Known events: TenantCreated, MemberJoined,
+      MemberRoleChanged. TenantCreated also makes the tenant's schema.
+    parameters:
+      event:
+        description: The event's name, e.g. TenantCreated
+      tenantId:
+        description: The tenant's id (UUID)
+    messages:
+      BusinessEvent:
+        $ref: '#/components/messages/BusinessEvent'
+  payments:
+    address: chance.payments.{event}.{tenantId}
+    description: |
+      Stream `PAYMENTS`, subjects `chance.payments.>`, from payments. Known events: DepositSucceeded, DepositFailed,
+      WithdrawalSucceeded, WithdrawalFailed.
+    parameters:
+      event:
+        description: The event's name, e.g. DepositSucceeded
+      tenantId:
+        description: The tenant's id (UUID)
+    messages:
+      BusinessEvent:
+        $ref: '#/components/messages/BusinessEvent'
+  markets:
+    address: chance.markets.{event}.{tenantId}
+    description: |
+      Stream `MARKETS`, subjects `chance.markets.>`, from markets. Known events: MarketOpened, MarketClosed,
+      MarketResolved.
+    parameters:
+      event:
+        description: The event's name, e.g. MarketOpened
+      tenantId:
+        description: The tenant's id (UUID)
+    messages:
+      BusinessEvent:
+        $ref: '#/components/messages/BusinessEvent'
+  trading:
+    address: chance.trading.{event}.{tenantId}
+    description: |
+      Stream `TRADING`, subjects `chance.trading.>`, from trading. Known events: MarketFunded, TradeExecuted,
+      MarketSettled, WithdrawalRefunded; trading's internal ledger events are never published. While trading is being
+      built the stream may be missing: audit logs that and asks again.
+    parameters:
+      event:
+        description: The event's name, e.g. TradeExecuted
+      tenantId:
+        description: The tenant's id (UUID)
+    messages:
+      BusinessEvent:
+        $ref: '#/components/messages/BusinessEvent'
+
+operations:
+  consumeTenants:
+    action: receive
+    channel:
+      $ref: '#/channels/tenants'
+    summary: The durable consumer `audit-tenants` of the stream TENANTS
+  consumePayments:
+    action: receive
+    channel:
+      $ref: '#/channels/payments'
+    summary: The durable consumer `audit-payments` of the stream PAYMENTS
+  consumeMarkets:
+    action: receive
+    channel:
+      $ref: '#/channels/markets'
+    summary: The durable consumer `audit-markets` of the stream MARKETS
+  consumeTrading:
+    action: receive
+    channel:
+      $ref: '#/channels/trading'
+    summary: The durable consumer `audit-trading` of the stream TRADING
+
+components:
+  messages:
+    BusinessEvent:
+      name: BusinessEvent
+      title: A business event of any publisher
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          Nats-Msg-Id:
+            type: string
+            description: The CloudEvent id, set by the publisher; audit does not read it
+      payload:
+        $ref: '#/components/schemas/CloudEventEnvelope'
+  schemas:
+    CloudEventEnvelope:
+      type: object
+      description: |
+        The CloudEvents 1.0 attributes audit reads. Others may come along and are not recorded; the data is any JSON
+        and is recorded as it arrived.
+      required:
+        - specversion
+        - id
+        - source
+        - type
+        - tenantid
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: The event's unique id (the publishers' UUIDv7); what repeats are recognized by
+        source:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: E.g. `/chance/payments`
+        type:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: E.g. `si.chance.payments.DepositSucceeded.v1`; any value is recorded
+        time:
+          type: string
+          format: date-time
+          description: When the event occurred; when it is missing or no time, the recording time stands in
+        tenantid:
+          type: string
+          format: uuid
+          description: The tenant (an extension attribute); picks the tenant's log
+        correlationid:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Ties the events of one business operation together (an extension attribute); kept at 1 to 255 characters
+        causationid:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: The request that caused the event (an extension attribute); kept at 1 to 255 characters
+        data:
+          description: |
+            Recorded as it arrived (an empty object when there is none). Its `marketId`, `depositId`, `withdrawalId`,
+            `userId` and `tenantId` give the entry's subject, its `actorId`, `userId` and `adminId` the actor.

@@ -5,9 +5,13 @@ with a hash chain that shows any later change. The tenant admin reads it; nobody
 itself, from events.
 
 The template of this service is `tenants`: schema `shared` plus one schema per tenant, migrations at startup, Clean
-Architecture enforced by ESLint, contracts first, Vitest with an 80 % coverage threshold, `APP_ENV=local` as the only
-in-memory mode. audit has no outbox and no publisher: it consumes events and publishes none, and it calls no other
-service.
+Architecture enforced by ESLint, Vitest with an 80 % coverage threshold, `APP_ENV=local` as the only in-memory mode.
+audit has no outbox and no publisher: it consumes events and publishes none, and it calls no other service.
+
+**Contracts** came before the code and tests hold the code to them: [`contracts/openapi.yaml`](contracts/openapi.yaml)
+for the tenant admin's two read-only endpoints, [`contracts/asyncapi.yaml`](contracts/asyncapi.yaml) for the four
+streams audit reads and the envelope it accepts, and [`contracts/README.md`](contracts/README.md) for what an entry
+holds, why the log is append-only and how to check its hash chain without this service.
 
 ## Configuration
 
