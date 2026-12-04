@@ -17,12 +17,14 @@
   "dependencies": {
     "fastify": "^5.12.8",
     "jose": "^6.2.16",
+    "pg": "^8.23.1",
     "pino": "^10.4.0",
     "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "^5.1.0",
     "eslint": "^10.14.0",
     "typescript": "^6.0.3",
