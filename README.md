@@ -13,6 +13,22 @@ for the tenant admin's two read-only endpoints, [`contracts/asyncapi.yaml`](cont
 streams audit reads and the envelope it accepts, and [`contracts/README.md`](contracts/README.md) for what an entry
 holds, why the log is append-only and how to check its hash chain without this service.
 
+## What an entry is
+
+A row of `audit_entries` in the tenant's own schema: `seq` (1, 2, 3 ... per tenant, no gaps), `event_id` (unique),
+`event_type`, `source`, `subject` (the event's main id: `marketId`, `depositId`, `withdrawalId`, `userId` or the tenant
+id, the first present), `actor` (`actorId`, `userId` or `adminId` of the data, else null), `occurred_at` (the CloudEvent
+time), `recorded_at`, `correlation_id`, `causation_id`, `payload` (the data as received; events carry ids, never names,
+DM-14), `prev_hash` and `hash`.
+
+- **Append-only.** A trigger refuses UPDATE, DELETE and TRUNCATE on `audit_entries`, and no code path changes or removes
+  an entry. Nothing is ever purged.
+- **Hash chain.** `hash` is SHA-256 over the previous entry's hash (32 zero bytes before `seq` 1) and the canonical text
+  of the entry's other fields (sorted keys, no whitespace, UTF-8), so a changed or removed entry breaks the chain at
+  that entry. [`contracts/README.md`](contracts/README.md) has the exact rule, a worked example and a checker in Python.
+- **No gaps in `seq`.** An append takes a PostgreSQL advisory lock for its tenant, reads the end of the chain and inserts
+  the next entry in one transaction, so concurrent appends to a tenant line up one after the other.
+
 ## Configuration
 
 | Variable | Meaning |
@@ -40,6 +56,7 @@ npm ci
 npm run lint
 npm run typecheck
 npm test                      # unit and web tests; npm test -- --coverage for the 80 % gate
+npm run test:integration      # against PostgreSQL 18 in a container (needs Docker)
 npm run build && APP_ENV=local npm start
 docker build -t audit .
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict

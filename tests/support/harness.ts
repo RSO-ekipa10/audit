@@ -1,10 +1,11 @@
 import { Writable } from "node:stream";
 import type { JWTVerifyGetKey } from "jose";
+import { MemoryStore } from "../../src/adapters/memory/memory-store.js";
 import { parseReceivedEvent } from "../../src/domain/envelope.js";
 import type { ReceivedEvent } from "../../src/domain/envelope.js";
 import { createLogger } from "../../src/logger.js";
 import { NotFound, TenantNotReady, ValidationFailed } from "../../src/usecases/errors.js";
-import type { Logger } from "../../src/usecases/ports.js";
+import type { Clock, Logger, UseCaseDeps } from "../../src/usecases/ports.js";
 import { buildApp } from "../../src/web/app.js";
 import { authenticate, requireAuth, requireTenantAdmin } from "../../src/web/auth.js";
 import type { AuthOptions } from "../../src/web/auth.js";
@@ -49,6 +50,17 @@ function parseOrFail(envelope: Record<string, unknown>): ReceivedEvent {
 /** cloudEvent(overrides) after the parser; a refusal fails the test. */
 export const receivedEvent = (overrides: Record<string, unknown> = {}): ReceivedEvent => parseOrFail(cloudEvent(overrides));
 
+/** A clock that stands still until a test moves it. */
+export class TestClock implements Clock {
+  constructor(private current = EVENT_TIME) {}
+  now(): Date {
+    return new Date(this.current);
+  }
+  advanceMs(ms: number): void {
+    this.current = new Date(this.current.getTime() + ms);
+  }
+}
+
 /** Keeps every log call, so a test can look at what was logged. */
 export class RecordingLogger implements Logger {
   readonly lines: Array<{ level: string; fields: object; message: string | undefined }> = [];
@@ -63,11 +75,21 @@ export class RecordingLogger implements Logger {
   }
 }
 
+/** The in-memory store, a test clock and a recording logger: what the use cases depend on, without a web application. */
+export function createCore() {
+  const store = new MemoryStore();
+  const clock = new TestClock();
+  const events = new RecordingLogger();
+  const deps: UseCaseDeps = { store, clock, logger: events };
+  return { store, clock, events, deps };
+}
+
 /**
- * The web application with real JWT verification against a local key. With `probes`, routes that exist only in tests
+ * The web application over the in-memory store, with real JWT verification against a local key. With `probes`, routes that exist only in tests
  * exercise the guards and the error mapping before the real routes exist.
  */
 export async function createHarness(options: { probes?: boolean; pingFails?: boolean } = {}) {
+  const { store, clock, events, deps } = createCore();
   const keys = await createTestKeys();
   const logLines: string[] = [];
   // The key resolver can be made to fail like a JWKS download that does not work (see failKeys).
@@ -87,7 +109,7 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
   const app = buildApp({
     logger: createLogger("info", sink),
     auth,
-    health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : Promise.resolve()), isDraining: () => draining },
+    health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining },
   });
   if (options.probes) {
     const onRequest = authenticate(auth);
@@ -115,6 +137,11 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
 
   return {
     app,
+    store,
+    clock,
+    deps,
+    /** What the use cases logged. */
+    events,
     keys,
     logLines,
     bearer,
