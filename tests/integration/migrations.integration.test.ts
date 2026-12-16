@@ -275,6 +275,9 @@ describe("the store", () => {
     await expect(readLog(dropped)).rejects.toBeInstanceOf(TenantNotReady);
     const { rows } = await pool.query("SELECT 1 FROM information_schema.schemata WHERE schema_name = $1", [tenantSchemaName(dropped)]);
     expect(rows).toEqual([]);
+    // The registry row went with the schema, or the tenant would look ready and have no table.
+    const registered = await pool.query<{ tenant_id: string }>("SELECT tenant_id FROM shared.tenant_registry WHERE tenant_id = ANY($1::uuid[])", [[kept, dropped]]);
+    expect(registered.rows).toEqual([{ tenant_id: kept }]);
   });
 
   it("answers the readiness ping", async () => {
