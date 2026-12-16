@@ -1,5 +1,5 @@
 // JSON schemas of the routes: they check the input and shape the output. contracts/openapi.yaml describes the same API
-// for its clients.
+// for its clients, and tests/contracts holds the two together.
 
 const fieldError = {
   type: "object",

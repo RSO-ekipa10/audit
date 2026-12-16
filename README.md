@@ -87,7 +87,7 @@ and the deploy rolls back) instead of answering every token with 401.
 npm ci
 npm run lint
 npm run typecheck
-npm test                      # unit and web tests; npm test -- --coverage for the 80 % gate
+npm test                      # unit, web and contract tests; npm test -- --coverage for the 80 % gate
 npm run test:integration      # against PostgreSQL 18 in a container (needs Docker)
 npm run build && APP_ENV=local npm start
 docker build -t audit .
