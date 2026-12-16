@@ -13,6 +13,21 @@ for the tenant admin's two read-only endpoints, [`contracts/asyncapi.yaml`](cont
 streams audit reads and the envelope it accepts, and [`contracts/README.md`](contracts/README.md) for what an entry
 holds, why the log is append-only and how to check its hash chain without this service.
 
+## API
+
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /v1/audit` | tenant admin | The entries of the caller's tenant, newest first. Filters: `type` (the exact event type; repeat it or separate several with commas), `from` and `to` (ISO 8601 with a zone, on `occurredAt`), `correlationId`, `actor`, `subject`. Pages of `limit` entries (1 to 100, default 50), continued with `cursor` |
+| `GET /v1/audit/verify` | tenant admin | Recomputes the hash chain of the caller's tenant: `{valid, entries, brokenAtSeq}` |
+| `GET /health/startup`, `/health/ready`, `/health/live` | anyone | Kubernetes probes; ready pings the service's own database and nothing else |
+
+The tenant is the one in the verified token (claim `organization`); nothing in a request can name another. A missing or
+wrong token is 401, any role but `tenant-admin` 403. Errors are RFC 9457 problem details, and every answer carries
+`X-Correlation-Id`, the caller's or a new one. No route writes: `DELETE /v1/audit` is a 404.
+
+A verification reads the log one page per transaction, and a process runs two of them at a time; one more is answered
+`503 verify_busy` with `Retry-After: 5`.
+
 ## What an entry is
 
 A row of `audit_entries` in the tenant's own schema: `seq` (1, 2, 3 ... per tenant, no gaps), `event_id` (unique),

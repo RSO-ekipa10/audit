@@ -96,8 +96,8 @@ export function createCore() {
 }
 
 /**
- * The web application over the in-memory store, with real JWT verification against a local key. With `probes`, routes that exist only in tests
- * exercise the guards and the error mapping before the real routes exist.
+ * The web application over the in-memory store, with real JWT verification against a local key. With `probes`, routes
+ * that exist only in tests exercise the guards and the error mapping apart from what the audit routes do with them.
  */
 export async function createHarness(options: { probes?: boolean; pingFails?: boolean } = {}) {
   const { store, clock, events, deps, useCases, record } = createCore();
@@ -121,6 +121,7 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
     logger: createLogger("info", sink),
     auth,
     health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining },
+    useCases,
   });
   if (options.probes) {
     const onRequest = authenticate(auth);

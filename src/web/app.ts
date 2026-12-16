@@ -2,8 +2,11 @@ import Fastify from "fastify";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { Logger as PinoLogger } from "pino";
 import { v7 as uuidv7 } from "uuid";
+import type { UseCases } from "../usecases/application.js";
+import { authenticate } from "./auth.js";
 import type { AuthOptions } from "./auth.js";
 import { frameworkErrorHandler, registerProblemHandlers } from "./problems.js";
+import { registerAuditRoutes } from "./routes/audit.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import type { HealthChecks } from "./routes/health.js";
 
@@ -11,6 +14,7 @@ export interface WebDeps {
   logger: PinoLogger;
   auth: AuthOptions;
   health: HealthChecks;
+  useCases: UseCases;
 }
 
 export interface RegisteredRoute {
@@ -37,6 +41,7 @@ export function buildApp(deps: WebDeps): FastifyInstance {
     exposeHeadRoutes: false,
     bodyLimit: 16 * 1024,
     frameworkErrors: frameworkErrorHandler,
+    // coerceTypes "array": a query parameter sent once still arrives as a list where the schema asks for one.
     ajv: { customOptions: { allErrors: true, removeAdditional: false, coerceTypes: "array" } },
   });
 
@@ -59,6 +64,8 @@ export function buildApp(deps: WebDeps): FastifyInstance {
   });
 
   registerProblemHandlers(app);
+  // Only the audit routes check a token; the probes stay open.
+  registerAuditRoutes(app, deps.useCases, authenticate(deps.auth));
   registerHealthRoutes(app, deps.health);
 
   return app;
