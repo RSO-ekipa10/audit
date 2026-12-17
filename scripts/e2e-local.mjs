@@ -99,13 +99,21 @@ try {
   say("audit", `ready on ${AUDIT_URL}`);
 
   broker = await connect({ servers: NATS_URL });
-  const streams = (await jetstreamManager(broker)).streams;
+  const manager = await jetstreamManager(broker);
   // Each stream belongs to its publisher; one that is there already is left as it is.
   for (const service of SERVICES) {
     const name = service.toUpperCase();
-    if (!(await streams.info(name).catch(() => null))) await streams.add({ name, subjects: [`chance.${service}.>`] });
+    if (!(await manager.streams.info(name).catch(() => null))) await manager.streams.add({ name, subjects: [`chance.${service}.>`] });
   }
-  const publish = (event) => jetstream(broker).publish(event.subject, new TextEncoder().encode(event.body));
+  // On a fresh broker audit found no stream and tries again after a doubling wait of up to 30 s
+  // (src/adapters/nats/nats-event-consumer.ts). Nothing is published before its durable consumers exist, so none of
+  // the waits below has to cover that pause.
+  const consumerOf = (service) => manager.consumers.info(service.toUpperCase(), `audit-${service}`);
+  const consuming = async () => (await Promise.all(SERVICES.map((service) => consumerOf(service).then(() => true, () => false)))).every(Boolean);
+  await until("consumers", consuming, 45_000);
+  say("consumers", `audit reads the four streams: ${SERVICES.map((service) => `audit-${service}`).join(", ")}`);
+  /** Publishes and gives the event's sequence number in its stream. */
+  const publish = async (event) => (await jetstream(broker).publish(event.subject, new TextEncoder().encode(event.body))).seq;
 
   // 1. An event of a tenant without a log waits on the broker until the tenant's TenantCreated is recorded.
   const marketId = randomUUID();
@@ -117,7 +125,6 @@ try {
     trade: eventOf("trading", "TradeExecuted", TENANT_A, { marketId, userId: "trader-1", amount: 300 }, { correlation: "corr-market", time: minutesAgo(30) }),
     unknown: eventOf("markets", "WidgetRetired", TENANT_A, ["anything", { goes: true }], { time: minutesAgo(20), type: "si.chance.future.WidgetRetired.v9" }),
   };
-  await publish(a.deposit);
   // Right after another run the service does not fetch the key set again for half a minute, and answers 401 until then.
   const trusted = async () => {
     const answer = await call("/v1/audit");
@@ -127,7 +134,11 @@ try {
     throw new StepFailed(`identity: audit does not accept this script's tokens: its AUTH_JWKS_URL must be http://127.0.0.1:${JWKS_PORT}/, its issuer ${ISSUER} and its audience ${AUDIENCE}`);
   });
   must("held back", early.status === 503 && early.body.code === "tenant_not_ready" && early.retryAfter === "5", `expected 503 tenant_not_ready with Retry-After 5, got ${early.status} ${JSON.stringify(early.body)}`);
-  say("held back", `a deposit of tenant A came before its TenantCreated: the API answers 503 tenant_not_ready, Retry-After ${early.retryAfter}`);
+  // The deposit goes out only now: audit puts back each early delivery with a growing wait (up to 30 s), so one sent
+  // before the identity wait could still be parked when the checks below look for it.
+  const depositSeq = await publish(a.deposit);
+  await until("held back", async () => (await consumerOf("payments")).delivered.stream_seq >= depositSeq);
+  say("held back", `audit got a deposit of tenant A before its TenantCreated; the API answers 503 tenant_not_ready, Retry-After ${early.retryAfter}`);
 
   // 2. TenantCreated opens the log; then a market, a trade, the market once more, a type nobody knows and two messages
   // that are no events.

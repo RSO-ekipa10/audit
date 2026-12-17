@@ -181,7 +181,9 @@ publishers it sends events for two tenants; as the owner of the database it chan
   the changed entry in `brokenAtSeq`.
 
 Without `DATABASE_URL` the script skips the last check. It can run again against the same service: every run makes
-new tenants, and waits up to half a minute until the service fetches the new key set.
+new tenants, and waits up to half a minute until the service fetches the new key set; only then does it publish the
+event that has to wait for its tenant. On a fresh broker it also waits, before it publishes anything, until audit's
+four consumers exist: they look for their streams again after a pause that grows to 30 s.
 
 ## Delivery
 
