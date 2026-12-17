@@ -35,7 +35,7 @@ A row of `audit_entries` in the tenant's own schema: `seq` (1, 2, 3 ... per tena
 `event_type`, `source`, `subject` (the event's main id: `marketId`, `depositId`, `withdrawalId`, `userId` or the tenant
 id, the first present), `actor` (`actorId`, `userId` or `adminId` of the data, else null), `occurred_at` (the CloudEvent
 time), `recorded_at`, `correlation_id`, `causation_id`, `payload` (the data as received; events carry ids, never names,
-DM-14), `prev_hash` and `hash`.
+so the log holds no personal data that it could never erase), `prev_hash` and `hash`.
 
 - **Append-only.** A trigger refuses UPDATE, DELETE and TRUNCATE on `audit_entries`, and no code path changes or removes
   an entry. Nothing is ever purged.

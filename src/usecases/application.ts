@@ -5,7 +5,7 @@ import type { EntryPage, ListInput } from "./list-entries.js";
 import type { UseCaseDeps } from "./ports.js";
 import { verifyAuditChain } from "./verify-chain.js";
 
-/** What the web layer calls. It knows nothing of ports, repositories or the broker (GP-6.28). */
+/** What the web layer calls. It knows nothing of ports, repositories or the broker, so HTTP stays in src/web alone. */
 export interface UseCases {
   listEntries(tenantId: string, input: ListInput): Promise<EntryPage>;
   verifyChain(tenantId: string): Promise<VerifyResult>;
