@@ -77,7 +77,7 @@ event to one entry.
 | `contracts/` | OpenAPI, AsyncAPI and the page that explains the log |
 | `helm/`, `Dockerfile`, `compose.yaml`, `.github/` | The chart (ConfigMap, Deployment, Service, optional NetworkPolicy, smoke test), the image, the local run and the pipeline's caller |
 | `scripts/e2e-local.mjs` | The end-to-end run against a started service (see "Run and test") |
-| `tests/` | Unit, web and contract tests; `tests/integration` needs Docker for PostgreSQL 18 and NATS |
+| `tests/` | Unit, web, contract and chart tests; `tests/integration` needs Docker for PostgreSQL 18 and NATS |
 
 ## Configuration
 
@@ -129,6 +129,11 @@ reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](s
 - **The database pool** is read at every scrape, so the three series show it as it is at that moment. Waiting clients
   above 0 mean that requests and consumers queue for a connection: the pool is the bottleneck, too small or its
   connections held too long. Without a database (`APP_ENV=local` and no `DATABASE_URL`) the series are absent.
+- **In the chart** the port is the value `metrics.port`: rendered as `METRICS_PORT`, as the container port `metrics`
+  and into the Pod annotations `prometheus.io/scrape: "true"`, `prometheus.io/port` and `prometheus.io/path: /metrics`,
+  where Prometheus finds its target. The Service does not expose it, and rendering fails when it equals
+  `service.port`. With `networkPolicy.enabled`, only the namespace `networkPolicy.metrics.namespace` (`monitoring`)
+  reaches the port. `podAnnotations` adds further annotations to the Pods and refuses the `prometheus.io/` ones.
 
 Only the HTTP API is counted here; the events the consumers record are not.
 
@@ -138,13 +143,18 @@ Only the HTTP API is counted here; the events the consumers record are not.
 npm ci
 npm run lint
 npm run typecheck
-npm test                      # unit, web and contract tests; npm test -- --coverage for the 80 % gate
+npm test                      # unit, web, contract and chart tests; npm test -- --coverage for the 80 % gate
 npm run test:integration      # PostgreSQL 18 and NATS in containers (needs a Docker daemon)
 npm run build && APP_ENV=local npm start
 docker build -t audit .
 docker compose up -d --build  # PostgreSQL, NATS and audit; compose.yaml explains the settings
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```
+
+Two things that no test runs are checked by their text. `tests/web/metrics-wiring.test.ts` reads the metrics lines of
+`src/main.ts`, which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port: the
+chart lints and renders without the scrape annotations, the port name or the NetworkPolicy rule, and nothing else
+would notice that Prometheus has stopped scraping.
 
 **Run it end to end**, with no cluster and no identity provider. Start PostgreSQL and NATS, build the service and start
 it with every setting given, as in production; the key set address is the script's:
