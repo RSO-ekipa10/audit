@@ -1,6 +1,7 @@
 import { createRemoteJWKSet } from "jose";
 import type pg from "pg";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
+import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js";
 import { NatsEventConsumer } from "./adapters/nats/nats-event-consumer.js";
 import { runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
@@ -12,6 +13,7 @@ import { createUseCases } from "./usecases/application.js";
 import type { Logger, Store } from "./usecases/ports.js";
 import { streamHandlers } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
+import { tenantOfRequest } from "./web/auth.js";
 
 // Composition root: configuration -> adapters -> use cases -> web application. Nothing else wires things together.
 
@@ -74,8 +76,12 @@ async function main(): Promise<void> {
   // True from the first SIGTERM on; the readiness probe reads it.
   let shuttingDown = false;
 
+  // The pool's gauges come with a database; the memory store has no pool to report.
+  const metrics = createMetrics({ tenantOf: tenantOfRequest, pool: pool ?? undefined });
+
   const app = buildApp({
     logger,
+    metrics,
     auth: {
       issuer: config.auth.issuer,
       audience: config.auth.audience,
@@ -86,6 +92,11 @@ async function main(): Promise<void> {
     health: { ping: () => store.ping(), isDraining: () => shuttingDown },
     useCases: createUseCases(deps),
   });
+
+  // A listener of its own: the API port, which the gateway routes to, never serves /metrics.
+  const metricsServer = await startMetricsServer(metrics.registry, { port: config.metricsPort });
+  logger.info({ port: metricsServer.port }, "Serving GET /metrics");
+
   await app.listen({ host: "0.0.0.0", port: config.port });
   consumer?.start();
 
@@ -95,8 +106,10 @@ async function main(): Promise<void> {
       drain: () => {
         shuttingDown = true;
       },
+      // The API first: a scrape that comes while it closes still reads the requests that were in flight.
       closeServer: async () => {
         await app.close();
+        await metricsServer.close();
       },
       // The message in hand is finished and acknowledged first; the rest stays on the broker for the next instance.
       stopConsumers: async () => {

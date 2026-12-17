@@ -15,6 +15,8 @@ export interface WebDeps {
   auth: AuthOptions;
   health: HealthChecks;
   useCases: UseCases;
+  /** Records the request metrics; left out, the application records none (most tests). */
+  metrics?: { attach(app: FastifyInstance): void };
 }
 
 export interface RegisteredRoute {
@@ -62,6 +64,9 @@ export function buildApp(deps: WebDeps): FastifyInstance {
     request.log = reply.log = request.log.child({ correlationId: request.correlationId });
     done();
   });
+
+  // One hook for every answer, the 404 of a path no route matches included.
+  deps.metrics?.attach(app);
 
   registerProblemHandlers(app);
   // Only the audit routes check a token; the probes stay open.

@@ -1,3 +1,6 @@
+{{- if eq (int .Values.metrics.port) (int .Values.service.port) }}
+{{- fail "metrics.port and service.port must differ: /metrics is never served on the API port" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -6,6 +9,7 @@ metadata:
     {{- include "audit.labels" . | nindent 4 }}
 data:
   PORT: {{ .Values.service.port | quote }}
+  METRICS_PORT: {{ .Values.metrics.port | quote }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

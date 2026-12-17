@@ -193,6 +193,15 @@ export function requireAuth(request: FastifyRequest): AuthContext {
   return request.auth;
 }
 
+/**
+ * The tenant label of the request metrics: the tenant of the token this service verified, or null. `request.auth` is
+ * set only by a token check that passed, so a probe, a request without a token and one whose token was turned down
+ * have no tenant.
+ */
+export function tenantOfRequest(request: FastifyRequest): string | null {
+  return request.auth?.tenantId ?? null;
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**

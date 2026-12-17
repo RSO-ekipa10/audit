@@ -3,6 +3,7 @@ import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MemoryStore } from "../../src/adapters/memory/memory-store.js";
+import { createMetrics } from "../../src/adapters/metrics/metrics.js";
 import { runMigrations, tenantSchemaName } from "../../src/adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "../../src/adapters/postgres/postgres-store.js";
 import type { ReceivedEvent } from "../../src/domain/envelope.js";
@@ -15,6 +16,7 @@ import type { Store, UseCaseDeps } from "../../src/usecases/ports.js";
 import { recordEventHandler } from "../../src/usecases/record-event.js";
 import { verifyAuditChain } from "../../src/usecases/verify-chain.js";
 import { MARKET_ID, RecordingLogger, TestClock, eventId, receivedEvent, tenantCreated } from "../support/harness.js";
+import { parseSamples } from "../support/metrics.js";
 
 // Needs a Docker daemon: "npm run test:integration", not part of "npm test". The use cases over the real store and
 // PostgreSQL 18: an event in through the consumer's handler, the log out through list and verify.
@@ -246,5 +248,34 @@ describe("verifying a log the database owner changed", () => {
     }
     // Reading goes on as before; only verify tells.
     expect((await logOf(id)).map((entry) => entry.seq)).toEqual([1, 2, 3, 4, 5, 6, 8, 9]);
+  });
+});
+
+describe("the pool's gauges", () => {
+  it("follow a real pool of one connection: held, waited for, idle again", async () => {
+    const single = createPool(container.getConnectionUri(), 1);
+    const { registry } = createMetrics({ tenantOf: () => null, pool: single });
+    const gauges = async () => {
+      const samples = parseSamples(await registry.metrics());
+      const valueOf = (name: string, state?: string) => samples.find((sample) => sample.name === name && sample.labels["state"] === state)?.value;
+      return { total: valueOf("db_pool_connections", "total"), idle: valueOf("db_pool_connections", "idle"), waiting: valueOf("db_pool_waiting_clients") };
+    };
+
+    try {
+      expect(await gauges()).toEqual({ total: 0, idle: 0, waiting: 0 });
+
+      const held = await single.connect();
+      expect(await gauges()).toEqual({ total: 1, idle: 0, waiting: 0 });
+
+      // The readiness probe's ping, as a store on this pool sends it: with the only connection held, it queues.
+      const queued = new PostgresStore(single, logger).ping();
+      expect(await gauges()).toEqual({ total: 1, idle: 0, waiting: 1 });
+
+      held.release();
+      await queued;
+      expect(await gauges()).toEqual({ total: 1, idle: 1, waiting: 0 });
+    } finally {
+      await single.end();
+    }
   });
 });

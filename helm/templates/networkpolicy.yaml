@@ -1,5 +1,6 @@
 {{- if .Values.networkPolicy.enabled }}
-# Only the API gateway may reach the HTTP port (the smoke test Pod of this release is admitted as well).
+# Only the API gateway may reach the HTTP port (the smoke test Pod of this release is admitted as well), and only the
+# namespace of Prometheus the metrics port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -25,5 +26,13 @@ spec:
               app.kubernetes.io/component: smoke-test
       ports:
         - port: http
+          protocol: TCP
+    # Any Pod of that namespace: the scraper's labels differ from one Prometheus chart to the next.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.metrics.namespace | quote }}
+      ports:
+        - port: metrics
           protocol: TCP
 {{- end }}
