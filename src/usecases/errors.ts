@@ -33,9 +33,9 @@ export class NotFound extends UseCaseError {
 }
 
 /**
- * Something the request needs is missing right now: the tenant's schema does not exist yet (its TenantCreated is not
- * processed). A client asks again after `retryAfterSeconds` (503 with Retry-After at the edge); an event consumer naks
- * the message, so the broker delivers it again later.
+ * Something the request needs is not there right now: the tenant's schema (its TenantCreated is not processed yet), or
+ * a free place among the running verifications. A client asks again after `retryAfterSeconds` (503 with Retry-After at
+ * the edge); an event consumer naks the message, so the broker delivers it again later.
  */
 export class Unavailable extends UseCaseError {
   constructor(

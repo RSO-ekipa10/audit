@@ -2,8 +2,9 @@ import { errors } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TENANT_A, TENANT_B, createHarness } from "../support/harness.js";
 
-// The web layer before the audit routes exist: health probes, correlation id, problem details and the guard of the
-// audit endpoints (role tenant-admin, tenant only from the token), all through probe routes.
+// The web layer around the audit routes: health probes, correlation id, problem details and the guard of the audit
+// endpoints (role tenant-admin, tenant only from the token), each through a probe route. audit-api.test.ts has the
+// routes themselves.
 
 type Harness = Awaited<ReturnType<typeof createHarness>>;
 

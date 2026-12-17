@@ -8,6 +8,7 @@ import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import { createShutdown } from "./shutdown.js";
+import { createUseCases } from "./usecases/application.js";
 import type { Logger, Store } from "./usecases/ports.js";
 import { streamHandlers } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
@@ -83,6 +84,7 @@ async function main(): Promise<void> {
       tenantClaim: config.auth.tenantClaim,
     },
     health: { ping: () => store.ping(), isDraining: () => shuttingDown },
+    useCases: createUseCases(deps),
   });
   await app.listen({ host: "0.0.0.0", port: config.port });
   consumer?.start();

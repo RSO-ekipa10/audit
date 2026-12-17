@@ -1,0 +1,61 @@
+# audit with what it needs on one machine: PostgreSQL 18, NATS with JetStream and the service itself.
+#   docker compose up -d --build           all three; audit answers on http://localhost:8080
+#   docker compose up -d postgres nats     the two dependencies only, for a service started on the host
+# There is no identity provider here. Tokens are always verified, so audit fetches the signing keys from a Keycloak on
+# the host at port 8081 (AUTH_JWKS_URL below), as the other services do.
+# Nothing publishes here either: the log stays empty until something sends events to the four streams.
+# scripts/e2e-local.mjs plays both, against a service started on the host (README, "Run it end to end").
+# The password is a local value for this file only; the real one is in the Secret audit-env.
+name: chance-audit
+
+services:
+  postgres:
+    image: postgres:18.6-alpine
+    environment:
+      POSTGRES_DB: audit
+      POSTGRES_USER: audit
+      POSTGRES_PASSWORD: audit # hooks:allow local development only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # From 18 on the image keeps its data in a folder per major version below this one.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U audit -d audit"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    image: nats:2.15.2-alpine
+    # 8222 is the monitoring page: http://localhost:8222/jsz shows the streams and the four consumers.
+    command: ["--jetstream", "--store_dir", "/data", "--http_port", "8222"]
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+    volumes:
+      - nats-data:/data
+
+  audit:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    environment:
+      # local only spares AUTH_ISSUER and AUTH_AUDIENCE, which then are the host Keycloak's; the database and the
+      # broker are the real ones above.
+      APP_ENV: local
+      PORT: "8080"
+      DATABASE_URL: postgres://audit:audit@postgres:5432/audit # hooks:allow local development only
+      NATS_URL: nats://nats:4222
+      AUTH_JWKS_URL: http://host.docker.internal:8081/realms/chance/protocol/openid-connect/certs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  postgres-data:
+  nats-data:

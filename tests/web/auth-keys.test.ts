@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createLogger } from "../../src/logger.js";
 import { buildApp } from "../../src/web/app.js";
 import { authenticate, requireAuth } from "../../src/web/auth.js";
-import { createHarness } from "../support/harness.js";
+import { createCore, createHarness } from "../support/harness.js";
 import { AUDIENCE, ISSUER, createTestKeys } from "../support/tokens.js";
 
 // Signing keys that cannot be fetched are the identity provider's outage, not a wrong token: 503 with Retry-After,
@@ -46,7 +46,7 @@ describe("a key resolver that fails (injected into the application)", () => {
     const token = await h.keys.sign({ sub: "user-1" });
     h.failKeys(makeError());
     try {
-      for (const url of ["/_probe/whoami", "/_probe/tenant-admin"]) {
+      for (const url of ["/_probe/whoami", "/v1/audit", "/v1/audit/verify"]) {
         const response = await get(url, token);
         expect(response.status, url).toBe(503);
         expect(response.headers["content-type"]).toContain(PROBLEM);
@@ -126,6 +126,7 @@ describe("a real remote key set (jose createRemoteJWKSet against a local server)
       logger: createLogger("silent", sink),
       auth,
       health: { ping: () => Promise.resolve(), isDraining: () => false },
+      useCases: createCore().useCases,
     });
     app.get("/_probe/whoami", { onRequest: authenticate(auth) }, (request) => ({ userId: requireAuth(request).userId }));
     await app.ready();

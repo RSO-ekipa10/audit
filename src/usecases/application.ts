@@ -1,14 +1,44 @@
+import type { VerifyResult } from "../domain/hash-chain.js";
+import { Unavailable } from "./errors.js";
 import { listEntries } from "./list-entries.js";
 import type { EntryPage, ListInput } from "./list-entries.js";
 import type { UseCaseDeps } from "./ports.js";
+import { verifyAuditChain } from "./verify-chain.js";
 
 /** What the web layer calls. It knows nothing of ports, repositories or the broker (GP-6.28). */
 export interface UseCases {
   listEntries(tenantId: string, input: ListInput): Promise<EntryPage>;
+  verifyChain(tenantId: string): Promise<VerifyResult>;
 }
 
-export function createUseCases(deps: UseCaseDeps): UseCases {
+/** Verifications one process runs at a time. A check reads the whole log, so more of them would crowd the consumers out of the pool. */
+export const MAX_CONCURRENT_VERIFIES = 2;
+/** Seconds a caller refused with verify_busy waits before asking again. */
+export const VERIFY_BUSY_RETRY_SECONDS = 5;
+
+export interface UseCaseOptions {
+  /** MAX_CONCURRENT_VERIFIES unless given. */
+  maxConcurrentVerifies?: number;
+}
+
+export function createUseCases(deps: UseCaseDeps, options: UseCaseOptions = {}): UseCases {
+  const maxVerifies = options.maxConcurrentVerifies ?? MAX_CONCURRENT_VERIFIES;
+  // Counted per process: with several Pods each has its own limit and its own pool.
+  let verifying = 0;
+
   return {
     listEntries: (tenantId, input) => listEntries(deps, tenantId, input),
+
+    async verifyChain(tenantId) {
+      if (verifying >= maxVerifies) {
+        throw new Unavailable("verify_busy", "Too many verifications are running; try again shortly", VERIFY_BUSY_RETRY_SECONDS);
+      }
+      verifying += 1;
+      try {
+        return await verifyAuditChain(deps, tenantId);
+      } finally {
+        verifying -= 1;
+      }
+    },
   };
 }

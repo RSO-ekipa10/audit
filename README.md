@@ -13,6 +13,21 @@ for the tenant admin's two read-only endpoints, [`contracts/asyncapi.yaml`](cont
 streams audit reads and the envelope it accepts, and [`contracts/README.md`](contracts/README.md) for what an entry
 holds, why the log is append-only and how to check its hash chain without this service.
 
+## API
+
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /v1/audit` | tenant admin | The entries of the caller's tenant, newest first. Filters: `type` (the exact event type; repeat it or separate several with commas), `from` and `to` (ISO 8601 with a zone, on `occurredAt`), `correlationId`, `actor`, `subject`. Pages of `limit` entries (1 to 100, default 50), continued with `cursor` |
+| `GET /v1/audit/verify` | tenant admin | Recomputes the hash chain of the caller's tenant: `{valid, entries, brokenAtSeq}` |
+| `GET /health/startup`, `/health/ready`, `/health/live` | anyone | Kubernetes probes; ready pings the service's own database and nothing else |
+
+The tenant is the one in the verified token (claim `organization`); nothing in a request can name another. A missing or
+wrong token is 401, any role but `tenant-admin` 403. Errors are RFC 9457 problem details, and every answer carries
+`X-Correlation-Id`, the caller's or a new one. No route writes: `DELETE /v1/audit` is a 404.
+
+A verification reads the log one page per transaction, and a process runs two of them at a time; one more is answered
+`503 verify_busy` with `Retry-After: 5`.
+
 ## What an entry is
 
 A row of `audit_entries` in the tenant's own schema: `seq` (1, 2, 3 ... per tenant, no gaps), `event_id` (unique),
@@ -46,6 +61,23 @@ without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 
 Several Pods may run: the advisory lock lines up a tenant's appends, and the inbox and the unique event id keep every
 event to one entry.
 
+## Layout
+
+| Path | What is there |
+|---|---|
+| `src/domain/` | The rules, free of any framework: reading the envelope (`envelope.ts`), making an entry of an event (`audit-entry.ts`), the canonical text and the hash chain (`json.ts`, `hash-chain.ts`), the four streams (`streams.ts`) |
+| `src/usecases/` | The ports (`ports.ts`) and what the service does through them: record an event (`record-event.ts`), list entries (`list-entries.ts`), verify the chain (`verify-chain.ts`) |
+| `src/adapters/postgres/` | The migration runner, the store with its repositories, and `tenant-scope.ts`, the one function that picks a tenant's schema |
+| `src/adapters/memory/` | A store in memory that behaves like the PostgreSQL one, for `APP_ENV=local` and the unit tests |
+| `src/adapters/nats/`, `src/adapters/events/` | The durable consumers, and what becomes of a delivery: acknowledged, sent again after a wait, or terminated |
+| `src/web/` | The Fastify application: the token check (`auth.ts`), problem details, the probes and the two audit routes |
+| `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
+| `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema |
+| `contracts/` | OpenAPI, AsyncAPI and the page that explains the log |
+| `helm/`, `Dockerfile`, `compose.yaml`, `.github/` | The chart (ConfigMap, Deployment, Service, optional NetworkPolicy, smoke test), the image, the local run and the pipeline's caller |
+| `scripts/e2e-local.mjs` | The end-to-end run against a started service (see "Run and test") |
+| `tests/` | Unit, web and contract tests; `tests/integration` needs Docker for PostgreSQL 18 and NATS |
+
 ## Configuration
 
 | Variable | Meaning |
@@ -72,12 +104,39 @@ and the deploy rolls back) instead of answering every token with 401.
 npm ci
 npm run lint
 npm run typecheck
-npm test                      # unit and web tests; npm test -- --coverage for the 80 % gate
-npm run test:integration      # against PostgreSQL 18 in a container (needs Docker)
+npm test                      # unit, web and contract tests; npm test -- --coverage for the 80 % gate
+npm run test:integration      # PostgreSQL 18 and NATS in containers (needs a Docker daemon)
 npm run build && APP_ENV=local npm start
 docker build -t audit .
+docker compose up -d --build  # PostgreSQL, NATS and audit; compose.yaml explains the settings
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```
+
+**Run it end to end**, with no cluster and no identity provider. Start PostgreSQL and NATS, build the service and start
+it with every setting given, as in production; the key set address is the script's:
+
+```bash
+docker compose up -d postgres nats
+npm run build
+PORT=8080 DATABASE_URL=postgres://audit:audit@127.0.0.1:5432/audit NATS_URL=nats://127.0.0.1:4222 \
+  AUTH_JWKS_URL=http://127.0.0.1:8099/ AUTH_ISSUER=http://localhost:8081/realms/chance AUTH_AUDIENCE=chance npm start
+DATABASE_URL=postgres://audit:audit@127.0.0.1:5432/audit npm run e2e:local   # in a second terminal
+```
+
+The script is everybody but audit. As the identity provider it serves a key set and signs tokens; as the four
+publishers it sends events for two tenants; as the owner of the database it changes a row at the end. It checks that
+
+- an event of a tenant without a log waits until the tenant's `TenantCreated` is recorded, and the API answers
+  `503 tenant_not_ready` meanwhile;
+- a repeated event, an event type nobody knows and a message that is no event end as [Events](#events) says;
+- the filters (`type`, `correlationId`, `subject`, `actor`, `from`, `to`) and the cursor answer as they should;
+- tenant A's admin sees tenant A's entries only, a trader gets 403, and a missing token or one signed with another
+  key 401;
+- `verify` is valid, and after the row was changed (the trigger refuses that until its owner switches it off) names
+  the changed entry in `brokenAtSeq`.
+
+Without `DATABASE_URL` the script skips the last check. It can run again against the same service: every run makes
+new tenants, and waits up to half a minute until the service fetches the new key set.
 
 ## Delivery
 

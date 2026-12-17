@@ -1,5 +1,5 @@
 // One JetStream stream per publishing service (ADR-053), with one durable consumer of audit's on each. The same four
-// are in contracts/asyncapi.yaml.
+// are in contracts/asyncapi.yaml; tests/contracts compares the two.
 
 export interface ConsumedStream {
   /** Created by its publisher, never by audit. */
