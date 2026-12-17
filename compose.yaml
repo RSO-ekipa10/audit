@@ -4,6 +4,7 @@
 # There is no identity provider here. Tokens are always verified, so audit fetches the signing keys from a Keycloak on
 # the host at port 8081 (AUTH_JWKS_URL below), as the other services do.
 # Nothing publishes here either: the log stays empty until something sends events to the four streams.
+# scripts/e2e-local.mjs plays both, against a service started on the host (README, "Run it end to end").
 # The password is a local value for this file only; the real one is in the Secret audit-env.
 name: chance-audit
 

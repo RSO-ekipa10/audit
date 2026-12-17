@@ -23,6 +23,12 @@ export default defineConfig(
     extends: [js.configs.recommended],
   },
   {
+    // Plain Node.js with no type check before a run: without this block ESLint would read the scripts and apply no rule.
+    files: ["scripts/**/*.mjs"],
+    extends: [js.configs.recommended],
+    languageOptions: { globals: { console: "readonly", fetch: "readonly", TextEncoder: "readonly" } },
+  },
+  {
     files: ["src/domain/**/*.ts"],
     rules: {
       "no-restricted-imports": [

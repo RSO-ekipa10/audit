@@ -95,6 +95,32 @@ docker compose up -d --build  # PostgreSQL, NATS and audit; compose.yaml explain
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```
 
+**Run it end to end**, with no cluster and no identity provider. Start PostgreSQL and NATS, build the service and start
+it with every setting given, as in production; the key set address is the script's:
+
+```bash
+docker compose up -d postgres nats
+npm run build
+PORT=8080 DATABASE_URL=postgres://audit:audit@127.0.0.1:5432/audit NATS_URL=nats://127.0.0.1:4222 \
+  AUTH_JWKS_URL=http://127.0.0.1:8099/ AUTH_ISSUER=http://localhost:8081/realms/chance AUTH_AUDIENCE=chance npm start
+DATABASE_URL=postgres://audit:audit@127.0.0.1:5432/audit npm run e2e:local   # in a second terminal
+```
+
+The script is everybody but audit. As the identity provider it serves a key set and signs tokens; as the four
+publishers it sends events for two tenants; as the owner of the database it changes a row at the end. It checks that
+
+- an event of a tenant without a log waits until the tenant's `TenantCreated` is recorded, and the API answers
+  `503 tenant_not_ready` meanwhile;
+- a repeated event, an event type nobody knows and a message that is no event end as [Events](#events) says;
+- the filters (`type`, `correlationId`, `subject`, `actor`, `from`, `to`) and the cursor answer as they should;
+- tenant A's admin sees tenant A's entries only, a trader gets 403, and a missing token or one signed with another
+  key 401;
+- `verify` is valid, and after the row was changed (the trigger refuses that until its owner switches it off) names
+  the changed entry in `brokenAtSeq`.
+
+Without `DATABASE_URL` the script skips the last check. It can run again against the same service: every run makes
+new tenants, and waits up to half a minute until the service fetches the new key set.
+
 ## Delivery
 
 Pull requests run lint, type check, tests with coverage and the chart checks; a push to `main` also builds the image
