@@ -91,6 +91,7 @@ npm test                      # unit, web and contract tests; npm test -- --cove
 npm run test:integration      # PostgreSQL 18 and NATS in containers (needs a Docker daemon)
 npm run build && APP_ENV=local npm start
 docker build -t audit .
+docker compose up -d --build  # PostgreSQL, NATS and audit; compose.yaml explains the settings
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```
 
