@@ -25,8 +25,9 @@ The tenant is the one in the verified token (claim `organization`); nothing in a
 wrong token is 401, any role but `tenant-admin` 403. Errors are RFC 9457 problem details, and every answer carries
 `X-Correlation-Id`, the caller's or a new one. No route writes: `DELETE /v1/audit` is a 404.
 
-A verification reads the log one page per transaction, and a process runs two of them at a time; one more is answered
-`503 verify_busy` with `Retry-After: 5`.
+A verification reads the log one page per transaction. A process runs two of them at a time, at most one per tenant,
+so one tenant's admin cannot take every place; a check over either limit is answered `503 verify_busy` with
+`Retry-After: 5`.
 
 ## What an entry is
 
@@ -34,7 +35,7 @@ A row of `audit_entries` in the tenant's own schema: `seq` (1, 2, 3 ... per tena
 `event_type`, `source`, `subject` (the event's main id: `marketId`, `depositId`, `withdrawalId`, `userId` or the tenant
 id, the first present), `actor` (`actorId`, `userId` or `adminId` of the data, else null), `occurred_at` (the CloudEvent
 time), `recorded_at`, `correlation_id`, `causation_id`, `payload` (the data as received; events carry ids, never names,
-DM-14), `prev_hash` and `hash`.
+so the log holds no personal data that it could never erase), `prev_hash` and `hash`.
 
 - **Append-only.** A trigger refuses UPDATE, DELETE and TRUNCATE on `audit_entries`, and no code path changes or removes
   an entry. Nothing is ever purged.
@@ -180,7 +181,9 @@ publishers it sends events for two tenants; as the owner of the database it chan
   the changed entry in `brokenAtSeq`.
 
 Without `DATABASE_URL` the script skips the last check. It can run again against the same service: every run makes
-new tenants, and waits up to half a minute until the service fetches the new key set.
+new tenants, and waits up to half a minute until the service fetches the new key set; only then does it publish the
+event that has to wait for its tenant. On a fresh broker it also waits, before it publishes anything, until audit's
+four consumers exist: they look for their streams again after a pause that grows to 30 s.
 
 ## Delivery
 

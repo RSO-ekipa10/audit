@@ -5,7 +5,7 @@ import type { EntryPage, ListInput } from "./list-entries.js";
 import type { UseCaseDeps } from "./ports.js";
 import { verifyAuditChain } from "./verify-chain.js";
 
-/** What the web layer calls. It knows nothing of ports, repositories or the broker (GP-6.28). */
+/** What the web layer calls. It knows nothing of ports, repositories or the broker, so HTTP stays in src/web alone. */
 export interface UseCases {
   listEntries(tenantId: string, input: ListInput): Promise<EntryPage>;
   verifyChain(tenantId: string): Promise<VerifyResult>;
@@ -23,21 +23,25 @@ export interface UseCaseOptions {
 
 export function createUseCases(deps: UseCaseDeps, options: UseCaseOptions = {}): UseCases {
   const maxVerifies = options.maxConcurrentVerifies ?? MAX_CONCURRENT_VERIFIES;
-  // Counted per process: with several Pods each has its own limit and its own pool.
-  let verifying = 0;
+  // The tenants with a check running, one check each: a second check of the same log would tell nothing new and only
+  // take a place another tenant may need. Kept per process: with several Pods each has its own places and its own pool.
+  const verifying = new Set<string>();
 
   return {
     listEntries: (tenantId, input) => listEntries(deps, tenantId, input),
 
     async verifyChain(tenantId) {
-      if (verifying >= maxVerifies) {
+      if (verifying.has(tenantId)) {
+        throw new Unavailable("verify_busy", "A check of this tenant's log is running already; try again once it is done", VERIFY_BUSY_RETRY_SECONDS);
+      }
+      if (verifying.size >= maxVerifies) {
         throw new Unavailable("verify_busy", "Too many verifications are running; try again shortly", VERIFY_BUSY_RETRY_SECONDS);
       }
-      verifying += 1;
+      verifying.add(tenantId);
       try {
         return await verifyAuditChain(deps, tenantId);
       } finally {
-        verifying -= 1;
+        verifying.delete(tenantId);
       }
     },
   };

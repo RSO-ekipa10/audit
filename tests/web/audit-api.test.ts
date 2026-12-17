@@ -257,26 +257,32 @@ describe("GET /v1/audit/verify", () => {
     expect((await asAdmin(`${VERIFY}?limit=0&type=x`)).body).toEqual({ valid: true, entries: 4, brokenAtSeq: null });
   });
 
-  it("answers 503 verify_busy with Retry-After while as many checks run as the service allows, and 200 again after them", async () => {
+  it("answers 503 verify_busy with Retry-After to a second check of a tenant and to one over the service's limit, and 200 again after them", async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     const read = h.store.tenantTransaction.bind(h.store);
     const held = vi.spyOn(h.store, "tenantTransaction").mockImplementation((tenantId, work, options) => gate.then(() => read(tenantId, work, options)));
-    const headers = await adminOf(TENANT_A);
-    try {
-      const running = Array.from({ length: MAX_CONCURRENT_VERIFIES }, () => get(VERIFY, headers));
-      await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(MAX_CONCURRENT_VERIFIES));
-
-      const refused = await get(VERIFY, headers);
+    const [adminA, adminB, adminOfUnknown] = await Promise.all([adminOf(TENANT_A), adminOf(TENANT_B), adminOf(UNKNOWN_TENANT)]);
+    const expectBusy = (refused: Awaited<ReturnType<typeof get>>) => {
       expect(refused.status).toBe(503);
       expect(refused.headers["retry-after"]).toBe(String(VERIFY_BUSY_RETRY_SECONDS));
       expect(refused.body).toMatchObject({ type: "urn:chance:problem:verify-busy", code: "verify_busy", status: 503, instance: VERIFY });
       expect(responseErrors(VERIFY, "get", 503, refused.body)).toEqual([]);
+    };
+    try {
+      const ofA = get(VERIFY, adminA);
+      await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+      expectBusy(await get(VERIFY, adminA));
+
+      // A's check takes no place from B's.
+      const ofB = get(VERIFY, adminB);
+      await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(MAX_CONCURRENT_VERIFIES));
+      expectBusy(await get(VERIFY, adminOfUnknown));
 
       release();
-      expect((await Promise.all(running)).map((response) => response.status)).toEqual([200, 200]);
+      expect((await Promise.all([ofA, ofB])).map((response) => response.status)).toEqual([200, 200]);
     } finally {
       release();
       held.mockRestore();
