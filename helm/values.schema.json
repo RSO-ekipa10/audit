@@ -31,6 +31,11 @@
           "type": "string",
           "minLength": 1
         },
+        "digest": {
+          "type": "string",
+          "description": "Empty, or the digest the image is pulled by.",
+          "pattern": "^(sha256:[0-9a-f]{64})?$"
+        },
         "pullPolicy": {
           "type": "string",
           "enum": [

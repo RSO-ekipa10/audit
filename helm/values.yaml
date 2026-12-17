@@ -1,9 +1,12 @@
 # Defaults, safe for a local cluster; values-dev.yaml and values-prod.yaml override them. The pipeline sets
-# image.repository and image.tag (sha-<commit>) with --set-string; secrets never go into values.
+# image.repository, image.tag (sha-<commit>) and image.digest with --set-string; secrets never go into values.
 
 image:
   repository: docker.io/example/audit
   tag: latest
+  # sha256:<64 hex digits> of the pushed image. With it the Pod pulls exactly that image, whatever the tag points to by
+  # then; the tag stays in the name to say which commit it is. Empty pulls by tag.
+  digest: ""
   pullPolicy: IfNotPresent
 
 # One replica is enough, but more are allowed: appends to one tenant's log are serialized by a PostgreSQL advisory lock
