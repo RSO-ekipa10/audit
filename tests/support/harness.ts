@@ -9,6 +9,7 @@ import { NotFound, TenantNotReady, ValidationFailed } from "../../src/usecases/e
 import type { Clock, Logger, UseCaseDeps } from "../../src/usecases/ports.js";
 import { recordEventHandler } from "../../src/usecases/record-event.js";
 import { buildApp } from "../../src/web/app.js";
+import type { WebDeps } from "../../src/web/app.js";
 import { authenticate, requireAuth, requireTenantAdmin } from "../../src/web/auth.js";
 import type { AuthOptions } from "../../src/web/auth.js";
 import { AUDIENCE, ISSUER, createTestKeys } from "./tokens.js";
@@ -98,8 +99,9 @@ export function createCore() {
 /**
  * The web application over the in-memory store, with real JWT verification against a local key. With `probes`, routes
  * that exist only in tests exercise the guards and the error mapping apart from what the audit routes do with them.
+ * It records metrics only when given `metrics`.
  */
-export async function createHarness(options: { probes?: boolean; pingFails?: boolean } = {}) {
+export async function createHarness(options: { probes?: boolean; pingFails?: boolean } & Pick<WebDeps, "metrics"> = {}) {
   const { store, clock, events, deps, useCases, record } = createCore();
   const keys = await createTestKeys();
   const logLines: string[] = [];
@@ -122,6 +124,7 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
     auth,
     health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining },
     useCases,
+    metrics: options.metrics,
   });
   if (options.probes) {
     const onRequest = authenticate(auth);

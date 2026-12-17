@@ -70,6 +70,7 @@ event to one entry.
 | `src/adapters/postgres/` | The migration runner, the store with its repositories, and `tenant-scope.ts`, the one function that picks a tenant's schema |
 | `src/adapters/memory/` | A store in memory that behaves like the PostgreSQL one, for `APP_ENV=local` and the unit tests |
 | `src/adapters/nats/`, `src/adapters/events/` | The durable consumers, and what becomes of a delivery: acknowledged, sent again after a wait, or terminated |
+| `src/adapters/metrics/` | The request metrics: the registry, the hook that counts every answer and the listener of `GET /metrics` |
 | `src/web/` | The Fastify application: the token check (`auth.ts`), problem details, the probes and the two audit routes |
 | `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
 | `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema |
@@ -84,6 +85,7 @@ event to one entry.
 |---|---|
 | `APP_ENV` | `local` allows the in-memory store and no NATS; anything else (default `production`) requires every setting below that has no default |
 | `PORT` | Port of the HTTP server, default 8080 |
+| `METRICS_PORT` | Port of the listener that serves `GET /metrics`, default 9464 (1 to 65535); never the same as `PORT` (see "Metrics") |
 | `DATABASE_URL`, `DATABASE_POOL_MAX` | The service's own PostgreSQL database (required); pool size 1 to 50, default 5 |
 | `NATS_URL` | NATS server with JetStream (required) |
 | `AUTH_JWKS_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` | Where the token signing keys are, the issuer and the audience (`chance`); required; tokens are always verified |
@@ -97,6 +99,38 @@ value). In the cluster the Secret `audit-env` holds `DATABASE_URL`; the other se
 `AUTH_ISSUER` in `helm/values-prod.yaml` is empty on purpose: its value, `https://<public host>/realms/chance`, comes
 from the pipeline's public host. A deploy without it stops at start with "AUTH_ISSUER is required" (the Pod restarts
 and the deploy rolls back) instead of answering every token with 401.
+
+## Metrics
+
+The service counts and times every request it answers: rate, errors and duration of the HTTP API in the Prometheus
+text format. The names, the labels and the port are the same in every Node service of the platform, so one dashboard
+reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](src/adapters/metrics/metrics.ts)
+(prom-client 15).
+
+| Series | Type | Labels |
+|---|---|---|
+| `http_requests_total` | counter | `method`, `route`, `status_code`, `tenant` |
+| `http_request_duration_seconds` | histogram, prom-client's default buckets (5 ms to 10 s) | the same |
+| `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` (not in use) |
+| `db_pool_waiting_clients` | gauge | none |
+| `process_*`, `nodejs_*` | prom-client's default process metrics | |
+
+- **Where.** `GET /metrics` on `METRICS_PORT` (9464), a listener of its own that answers `404` to every other path.
+  The API port never serves `/metrics`, so the gateway cannot route to it. The listener starts before the API does
+  and closes after it. Every service has the same default, so two of them started on one machine need different
+  ports.
+- **`route`** is the route's template (`/v1/audit`, `/v1/audit/verify`), or `unmatched` for a path no route matches.
+  The filters of a query string never become label values, so the number of series stays bounded.
+- **`tenant`** is the tenant of the token the service verified, or `none`: no token, a token that was turned down, or
+  one that names no organization. It is never read from a header or the query.
+- **Errors** are the `status_code` values from 400 up, among them the `503` of a tenant whose log does not exist yet
+  and of a verification that found no free slot. The duration runs from the arrival of the request to the end of its
+  answer, the token check included, so a long verification shows there.
+- **The database pool** is read at every scrape, so the three series show it as it is at that moment. Waiting clients
+  above 0 mean that requests and consumers queue for a connection: the pool is the bottleneck, too small or its
+  connections held too long. Without a database (`APP_ENV=local` and no `DATABASE_URL`) the series are absent.
+
+Only the HTTP API is counted here; the events the consumers record are not.
 
 ## Run and test
 

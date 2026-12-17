@@ -16,6 +16,8 @@ export interface Config {
   appEnv: string;
   isLocal: boolean;
   port: number;
+  /** Where the listener of GET /metrics binds; never the API port. */
+  metricsPort: number;
   logLevel: string;
   /** Null only in local mode: the service then keeps its data in memory. */
   databaseUrl: string | null;
@@ -100,11 +102,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 
   const port = integer("PORT", 8080, 1, 65535);
+  const metricsPort = integer("METRICS_PORT", 9464, 1, 65535);
+  // The gateway routes to the API port, so /metrics must not be reachable there; and two listeners need two ports.
+  if (metricsPort === port) problems.push("METRICS_PORT must differ from PORT (the API port never serves /metrics)");
 
   const config: Config = {
     appEnv,
     isLocal,
     port,
+    metricsPort,
     logLevel,
     databaseUrl,
     databasePoolMax: integer("DATABASE_POOL_MAX", 5, 1, 50),
