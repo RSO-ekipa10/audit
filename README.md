@@ -61,6 +61,23 @@ without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 
 Several Pods may run: the advisory lock lines up a tenant's appends, and the inbox and the unique event id keep every
 event to one entry.
 
+## Layout
+
+| Path | What is there |
+|---|---|
+| `src/domain/` | The rules, free of any framework: reading the envelope (`envelope.ts`), making an entry of an event (`audit-entry.ts`), the canonical text and the hash chain (`json.ts`, `hash-chain.ts`), the four streams (`streams.ts`) |
+| `src/usecases/` | The ports (`ports.ts`) and what the service does through them: record an event (`record-event.ts`), list entries (`list-entries.ts`), verify the chain (`verify-chain.ts`) |
+| `src/adapters/postgres/` | The migration runner, the store with its repositories, and `tenant-scope.ts`, the one function that picks a tenant's schema |
+| `src/adapters/memory/` | A store in memory that behaves like the PostgreSQL one, for `APP_ENV=local` and the unit tests |
+| `src/adapters/nats/`, `src/adapters/events/` | The durable consumers, and what becomes of a delivery: acknowledged, sent again after a wait, or terminated |
+| `src/web/` | The Fastify application: the token check (`auth.ts`), problem details, the probes and the two audit routes |
+| `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
+| `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema |
+| `contracts/` | OpenAPI, AsyncAPI and the page that explains the log |
+| `helm/`, `Dockerfile`, `compose.yaml`, `.github/` | The chart (ConfigMap, Deployment, Service, optional NetworkPolicy, smoke test), the image, the local run and the pipeline's caller |
+| `scripts/e2e-local.mjs` | The end-to-end run against a started service (see "Run and test") |
+| `tests/` | Unit, web and contract tests; `tests/integration` needs Docker for PostgreSQL 18 and NATS |
+
 ## Configuration
 
 | Variable | Meaning |
