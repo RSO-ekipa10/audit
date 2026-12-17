@@ -118,7 +118,9 @@ paths:
         stored hash is the hash of its entry's fields. The answer says whether the chain holds (`valid`), how many
         entries were read (`entries`, all of them, those after the first wrong one too) and the `seq` of the first
         wrong entry (`brokenAtSeq`; after a removed entry, the one that follows the gap), or null. Entries cut off at
-        the end leave no trace here: keep the newest entry's `hash` somewhere else to notice that.
+        the end leave no trace here: keep the newest entry's `hash` somewhere else to notice that. One check of a
+        tenant runs at a time, and the service runs only a few at once; a check over either limit is answered `503`
+        `verify_busy`.
       responses:
         '200':
           description: The result, a broken chain included
@@ -247,8 +249,9 @@ components:
         Ask again after `Retry-After` seconds. The code says why: `identity_provider_unavailable` (the identity
         provider's signing keys cannot be fetched, so the token cannot be checked; it need not be wrong),
         `tenant_not_ready` (the tenant has no log yet, its TenantCreated is still on the way) or, for
-        `GET /v1/audit/verify` only, `verify_busy` (as many checks run as the service allows at once). A token that is
-        wrong (expired, a bad signature, another issuer or audience, an unknown key id, malformed) is a `401`.
+        `GET /v1/audit/verify` only, `verify_busy` (a check of the caller's tenant is running already, or as many checks
+        run as the service allows at once). A token that is wrong (expired, a bad signature, another issuer or
+        audience, an unknown key id, malformed) is a `401`.
       headers:
         Retry-After:
           description: Seconds to wait before asking again

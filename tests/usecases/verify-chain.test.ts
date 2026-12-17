@@ -4,8 +4,9 @@ import { MAX_CONCURRENT_VERIFIES, VERIFY_BUSY_RETRY_SECONDS, createUseCases } fr
 import { TenantNotReady, Unavailable } from "../../src/usecases/errors.js";
 import type { Store, UseCaseDeps } from "../../src/usecases/ports.js";
 import { VERIFY_PAGE_SIZE, verifyAuditChain } from "../../src/usecases/verify-chain.js";
-import { EVENT_TIME, TENANT_A, cloudEvent, createCore, eventId, tenantCreated } from "../support/harness.js";
+import { EVENT_TIME, TENANT_A, TENANT_B, cloudEvent, createCore, eventId, tenantCreated } from "../support/harness.js";
 
+const TENANT_C = "018f3c1e-7a00-7000-8000-0000000000cc";
 const INTACT = (entries: number) => ({ valid: true, entries, brokenAtSeq: null });
 const BROKEN_AT = (seq: number, entries: number) => ({ valid: false, entries, brokenAtSeq: seq });
 
@@ -160,13 +161,13 @@ describe("verifications at once", () => {
     return { store, release };
   }
 
-  it("runs two at a time by default and refuses a third with verify_busy and a retry time", async () => {
+  it("runs two at a time by default, of two tenants, and refuses a third tenant with verify_busy and a retry time", async () => {
     const { core, log } = await recorded(4);
     const { store, release } = held(log);
     const useCases = createUseCases(over(core.deps, store));
 
-    const running = Array.from({ length: MAX_CONCURRENT_VERIFIES }, () => useCases.verifyChain(TENANT_A));
-    const refused: unknown = await useCases.verifyChain(TENANT_A).catch((error: unknown) => error);
+    const running = [TENANT_A, TENANT_B].map((tenantId) => useCases.verifyChain(tenantId));
+    const refused: unknown = await useCases.verifyChain(TENANT_C).catch((error: unknown) => error);
 
     expect(MAX_CONCURRENT_VERIFIES).toBe(2);
     expect(refused).toBeInstanceOf(Unavailable);
@@ -175,22 +176,39 @@ describe("verifications at once", () => {
     expect(await Promise.all(running)).toEqual([INTACT(4), INTACT(4)]);
   });
 
+  it("runs one check per tenant: a second one of the same tenant is refused, another tenant's goes ahead", async () => {
+    const { core, log } = await recorded(3);
+    const { store, release } = held(log);
+    const useCases = createUseCases(over(core.deps, store), { maxConcurrentVerifies: 5 });
+
+    const first = useCases.verifyChain(TENANT_A);
+    const again: unknown = await useCases.verifyChain(TENANT_A).catch((error: unknown) => error);
+    const other = useCases.verifyChain(TENANT_B);
+
+    expect(again).toBeInstanceOf(Unavailable);
+    expect(again).toMatchObject({ code: "verify_busy", retryAfterSeconds: VERIFY_BUSY_RETRY_SECONDS });
+    release();
+    expect(await Promise.all([first, other])).toEqual([INTACT(3), INTACT(3)]);
+    expect(await useCases.verifyChain(TENANT_A)).toEqual(INTACT(3));
+  });
+
   it("takes the next one as soon as a running one is done", async () => {
     const { core, log } = await recorded(3);
     const { store, release } = held(log);
     const useCases = createUseCases(over(core.deps, store), { maxConcurrentVerifies: 1 });
 
     const first = useCases.verifyChain(TENANT_A);
-    await expect(useCases.verifyChain(TENANT_A)).rejects.toMatchObject({ code: "verify_busy" });
+    await expect(useCases.verifyChain(TENANT_B)).rejects.toMatchObject({ code: "verify_busy" });
     release();
     await first;
-    expect(await useCases.verifyChain(TENANT_A)).toEqual(INTACT(3));
+    expect(await useCases.verifyChain(TENANT_B)).toEqual(INTACT(3));
   });
 
-  it("gives the place back when a verification fails", async () => {
+  it("gives the place back when a verification fails, the tenant's own one too", async () => {
     const { core } = await recorded(1);
     const down: Store = { ping: () => Promise.resolve(), tenantTransaction: () => Promise.reject(new Error("the database is down")) };
     const useCases = createUseCases(over(core.deps, down), { maxConcurrentVerifies: 1 });
     for (let attempt = 1; attempt <= 3; attempt += 1) await expect(useCases.verifyChain(TENANT_A)).rejects.toThrow("the database is down");
+    await expect(useCases.verifyChain(TENANT_B)).rejects.toThrow("the database is down");
   });
 });

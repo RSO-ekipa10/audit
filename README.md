@@ -25,8 +25,9 @@ The tenant is the one in the verified token (claim `organization`); nothing in a
 wrong token is 401, any role but `tenant-admin` 403. Errors are RFC 9457 problem details, and every answer carries
 `X-Correlation-Id`, the caller's or a new one. No route writes: `DELETE /v1/audit` is a 404.
 
-A verification reads the log one page per transaction, and a process runs two of them at a time; one more is answered
-`503 verify_busy` with `Retry-After: 5`.
+A verification reads the log one page per transaction. A process runs two of them at a time, at most one per tenant,
+so one tenant's admin cannot take every place; a check over either limit is answered `503 verify_busy` with
+`Retry-After: 5`.
 
 ## What an entry is
 
