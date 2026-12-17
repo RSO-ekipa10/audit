@@ -88,7 +88,7 @@ npm ci
 npm run lint
 npm run typecheck
 npm test                      # unit, web and contract tests; npm test -- --coverage for the 80 % gate
-npm run test:integration      # against PostgreSQL 18 in a container (needs Docker)
+npm run test:integration      # PostgreSQL 18 and NATS in containers (needs a Docker daemon)
 npm run build && APP_ENV=local npm start
 docker build -t audit .
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
