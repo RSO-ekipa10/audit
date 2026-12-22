@@ -78,7 +78,8 @@ only, the broker, and its own database.
   an outage shows only after that hour, on a Pod that never had the keys, or for a token with a new key id. The answer
   is then `503 identity_provider_unavailable` with `Retry-After: 5` and not a 401, since the token may well be fine.
 - **Broker.** The log stays readable. The consumers try again after 2, 4 ... 30 s, and the broker keeps their position,
-  so the events published meanwhile are recorded once it is back.
+  so the events published meanwhile are recorded once it is back. A Pod that stops finishes the event in hand and gives
+  the others it had fetched back, for the next Pod; a broker that hangs cannot hold it up.
 - **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s
   for as long as it takes. No event is given up, and nobody waits for one: the publishers never call audit.
 - **Database.** A request fails with `503 database_unavailable` and `Retry-After: 5` when there is no connection within

@@ -137,9 +137,11 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, directories: 
   });
 }
 
-// A new tenant waits for the migration lock while a starting instance goes through the schema of every tenant. Under
-// the 60 s after which the broker delivers the event a second time.
-const PROVISION_STATEMENT_TIMEOUT_MS = 30_000;
+/**
+ * A new tenant waits for the migration lock while a starting instance goes through the schema of every tenant. Under the
+ * 60 s after which the broker delivers the event a second time (ACK_WAIT_MS).
+ */
+export const PROVISION_STATEMENT_TIMEOUT_MS = 30_000;
 
 /**
  * The same connection with another limit of pg's own for each statement: that one is the pool's, whatever the session
