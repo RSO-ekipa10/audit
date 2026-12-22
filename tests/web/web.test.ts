@@ -2,7 +2,8 @@ import { errors } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { databaseUnavailable } from "../../src/adapters/postgres/unavailable.js";
 import { TenantNotReady } from "../../src/usecases/errors.js";
-import { TENANT_A, TENANT_B, createHarness } from "../support/harness.js";
+import { responseErrors } from "../support/contracts.js";
+import { TENANT_A, TENANT_B, createHarness, tenantCreated } from "../support/harness.js";
 
 // The web layer around the audit routes: health probes, correlation id, problem details and the guard of the audit
 // endpoints (role tenant-admin, tenant only from the token), each through a probe route. audit-api.test.ts has the
@@ -144,6 +145,36 @@ describe("a service that cannot keep up", () => {
     } finally {
       finish();
       expect((await running).json()).toMatchObject({ code: "tenant_not_ready" });
+      await busy.app.close();
+    }
+  });
+
+  it("answers 429 to an organization with its share in progress, and serves the others", async () => {
+    const busy = await createHarness({ load: { maxInFlight: 2 } });
+    await busy.record(tenantCreated(TENANT_B));
+    const transaction = busy.store.tenantTransaction.bind(busy.store);
+    let finish: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      busy.store.tenantTransaction = (tenantId, work) =>
+        tenantId !== TENANT_A
+          ? transaction(tenantId, work)
+          : new Promise((_done, fail) => {
+              finish = () => fail(new TenantNotReady(TENANT_A));
+              resolve();
+            });
+    });
+    const running = busy.app.inject({ method: "GET", url: "/v1/audit", headers: await busy.bearer(admin) });
+    await reached;
+    try {
+      const refused = await busy.app.inject({ method: "GET", url: "/v1/audit", headers: await busy.bearer(admin) });
+      expect(refused.statusCode).toBe(429);
+      expect(refused.headers["retry-after"]).toBe("2");
+      expect(responseErrors("/v1/audit", "get", 429, refused.json())).toEqual([]);
+      const other = await busy.app.inject({ method: "GET", url: "/v1/audit", headers: await busy.bearer({ ...admin, organization: [TENANT_B] }) });
+      expect(other.statusCode).toBe(200);
+    } finally {
+      finish();
+      await running;
       await busy.app.close();
     }
   });

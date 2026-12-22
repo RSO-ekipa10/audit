@@ -105,6 +105,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
   /v1/audit/verify:
@@ -132,6 +134,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
   /health/startup:
@@ -240,6 +244,19 @@ components:
             $ref: '#/components/schemas/Problem'
     Forbidden:
       description: The token lacks the role `tenant-admin`, or names no tenant
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: |
+        The caller's organization already has its share of the service's requests in progress (code `tenant_busy`).
+        Nothing happened, and other organizations are still served; repeat the request after `Retry-After`.
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again
+          schema:
+            type: integer
       content:
         application/problem+json:
           schema:

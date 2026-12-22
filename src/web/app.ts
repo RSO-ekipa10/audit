@@ -3,7 +3,7 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { Logger as PinoLogger } from "pino";
 import { v7 as uuidv7 } from "uuid";
 import type { UseCases } from "../usecases/application.js";
-import { authenticate } from "./auth.js";
+import { authenticate, tenantOfRequest } from "./auth.js";
 import type { AuthOptions } from "./auth.js";
 import { registerLoadShedding } from "./load-shedding.js";
 import type { LoadLimits } from "./load-shedding.js";
@@ -75,7 +75,7 @@ export function buildApp(deps: WebDeps): FastifyInstance {
   deps.metrics?.attach(app);
 
   registerProblemHandlers(app, deps.isUnavailable);
-  registerLoadShedding(app, deps.load);
+  registerLoadShedding(app, deps.load, tenantOfRequest);
   // Only the audit routes check a token; the probes stay open.
   registerAuditRoutes(app, deps.useCases, authenticate(deps.auth));
   registerHealthRoutes(app, deps.health);

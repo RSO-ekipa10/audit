@@ -103,10 +103,11 @@ describe("contracts/openapi.yaml as a document", () => {
     expect(guarded.map(named)).toEqual(["GET /v1/audit", "GET /v1/audit/verify"]);
   });
 
-  it("answers 401, 403 and 503 the same way on every guarded operation", () => {
+  it("answers 401, 403, 429 and 503 the same way on every guarded operation", () => {
     for (const operation of guarded) {
       expect(operation.responses["401"], named(operation)).toEqual({ $ref: "#/components/responses/Unauthorized" });
       expect(operation.responses["403"], named(operation)).toEqual({ $ref: "#/components/responses/Forbidden" });
+      expect(operation.responses["429"], named(operation)).toEqual({ $ref: "#/components/responses/TooManyRequests" });
       expect(operation.responses["503"], named(operation)).toEqual({ $ref: "#/components/responses/ServiceUnavailable" });
     }
   });
