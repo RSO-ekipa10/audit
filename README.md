@@ -62,6 +62,21 @@ without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 
 Several Pods may run: the advisory lock lines up a tenant's appends, and the inbox and the unique event id keep every
 event to one entry.
 
+## When something fails
+
+audit calls no other service, so what can fail under it is the identity provider, which it asks for the signing keys
+only, and the broker.
+
+- **Identity provider.** The keys are fetched with the first token, again after 10 minutes and for a key id the set
+  lacks, 3 s at most each time. When that fails, the last keys stand in for up to an hour after they were fetched, with
+  one new attempt every 10 s (`src/web/signing-keys.ts`): a restart of the identity provider then turns down no token it
+  has signed. Without keys to fall back on the answer is `503 identity_provider_unavailable` with `Retry-After: 5` and
+  not a 401, since the token may well be fine.
+- **Broker.** The log stays readable. The consumers try again after 2, 4 ... 30 s, and the broker keeps their position,
+  so the events published meanwhile are recorded once it is back.
+- **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s
+  for as long as it takes. No event is given up, and nobody waits for one: the publishers never call audit.
+
 ## Layout
 
 | Path | What is there |

@@ -1,12 +1,13 @@
-import { errors, jwtVerify } from "jose";
+import { jwtVerify } from "jose";
 import type { JWTPayload, JWTVerifyGetKey } from "jose";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { HttpError } from "./problems.js";
+import { failedToGetKeys } from "./signing-keys.js";
 
 export interface AuthOptions {
   issuer: string;
   audience: string;
-  /** Resolves a token's signing key: the identity provider's JWKS in production, a local key in tests. */
+  /** Resolves a token's signing key: signingKeys() in production, a local key in tests. */
   getKey: JWTVerifyGetKey;
   /** Dot path of the realm roles in the token, e.g. "realm_access.roles". Only "platform-admin" is read from there. */
   rolesClaim: string;
@@ -60,25 +61,13 @@ class SigningKeysUnavailable extends Error {
   }
 }
 
-/**
- * Whether an error of the key resolver means the key set could not be fetched or read: a timeout, a malformed key set,
- * a bad HTTP status or body (jose throws the plain JOSEError, no subclass, for these two only), or anything that is no
- * jose error at all (a network error is a TypeError). An unknown or ambiguous key id is a JOSEError subclass: the
- * token is at fault, so it stays 401.
- */
-function isKeyFetchFailure(error: unknown): boolean {
-  if (error instanceof errors.JWKSTimeout || error instanceof errors.JWKSInvalid) return true;
-  if (!(error instanceof errors.JOSEError)) return true;
-  return error.code === errors.JOSEError.code;
-}
-
 /** Wraps the key resolver so its fetch failures can be told apart from errors about the token. */
 function marked(getKey: JWTVerifyGetKey): JWTVerifyGetKey {
   return async (protectedHeader, token) => {
     try {
       return await getKey(protectedHeader, token);
     } catch (error) {
-      throw isKeyFetchFailure(error) ? new SigningKeysUnavailable(error) : error;
+      throw failedToGetKeys(error) ? new SigningKeysUnavailable(error) : error;
     }
   };
 }

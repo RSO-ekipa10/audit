@@ -2,12 +2,13 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Writable } from "node:stream";
-import { createRemoteJWKSet, errors } from "jose";
+import { errors } from "jose";
 import type { JWTVerifyGetKey } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createLogger } from "../../src/logger.js";
 import { buildApp } from "../../src/web/app.js";
 import { authenticate, requireAuth } from "../../src/web/auth.js";
+import { signingKeys } from "../../src/web/signing-keys.js";
 import { createCore, createHarness } from "../support/harness.js";
 import { AUDIENCE, ISSUER, createTestKeys } from "../support/tokens.js";
 
@@ -101,7 +102,7 @@ describe("a key resolver that fails (injected into the application)", () => {
   });
 });
 
-describe("a real remote key set (jose createRemoteJWKSet against a local server)", () => {
+describe("the resolver of production (signingKeys against a local key server)", () => {
   type Handler = (request: IncomingMessage, response: ServerResponse) => void;
   let server: Server;
   let handler: Handler = (_request, response) => response.writeHead(404).end();
@@ -118,7 +119,7 @@ describe("a real remote key set (jose createRemoteJWKSet against a local server)
     await new Promise((resolve) => server.close(resolve));
   });
 
-  /** A fresh application over a fresh remote key set: jose caches a key set once fetched. */
+  /** A fresh application over a fresh resolver, since a resolver keeps the key set it fetched. */
   async function appOver(getKey: JWTVerifyGetKey) {
     const sink = new Writable({ write: (_chunk, _encoding, callback) => callback() });
     const auth = { issuer: ISSUER, audience: AUDIENCE, getKey, rolesClaim: "realm_access.roles", tenantClaim: "organization" };
@@ -133,10 +134,10 @@ describe("a real remote key set (jose createRemoteJWKSet against a local server)
     return app;
   }
 
-  async function call(options: { handler: Handler; token?: (keys: Awaited<typeof keysPromise>) => Promise<string>; jwksUrl?: string; timeoutDuration?: number }) {
+  async function call(options: { handler: Handler; token?: (keys: Awaited<typeof keysPromise>) => Promise<string>; jwksUrl?: string; timeoutMs?: number }) {
     const keys = await keysPromise;
     handler = options.handler;
-    const app = await appOver(createRemoteJWKSet(new URL(options.jwksUrl ?? url), { timeoutDuration: options.timeoutDuration ?? 1000 }));
+    const app = await appOver(signingKeys(new URL(options.jwksUrl ?? url), { timeoutMs: options.timeoutMs ?? 1000 }));
     try {
       const token = await (options.token ?? ((k) => k.sign({ sub: "remote-user" })))(keys);
       const response = await app.inject({ method: "GET", url: "/_probe/whoami", headers: { authorization: `Bearer ${token}` } });
@@ -178,7 +179,7 @@ describe("a real remote key set (jose createRemoteJWKSet against a local server)
   });
 
   it("answers 503 when the key server does not answer in time", async () => {
-    const response = await call({ handler: () => undefined, timeoutDuration: 100 });
+    const response = await call({ handler: () => undefined, timeoutMs: 100 });
     expect(response.status).toBe(503);
     expect(response.headers["retry-after"]).toBe("5");
   });
