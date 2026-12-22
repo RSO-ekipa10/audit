@@ -190,6 +190,8 @@ docker compose up -d --build  # PostgreSQL, NATS and audit; compose.yaml explain
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```
 
+The pipeline runs the integration tests on every pull request too.
+
 What [When something fails](#when-something-fails) promises is tested without Docker too: `tests/outages.test.ts` starts
 `src/main.ts` against small stand-ins for the identity provider, PostgreSQL and NATS (`tests/support`) that hang, go away
 and come back.
