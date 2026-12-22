@@ -44,6 +44,11 @@ env:
   AUTH_ROLES_CLAIM: realm_access.roles
   AUTH_TENANT_CLAIM: organization
   DATABASE_POOL_MAX: "5"
+  # One statement, waits for a lock included; the caller gets a 503 instead of a request that hangs.
+  DATABASE_STATEMENT_TIMEOUT_MS: "5000"
+  # Above either of these a request is refused with 503 at once; the probes never are.
+  MAX_REQUESTS_IN_FLIGHT: "100"
+  MAX_EVENT_LOOP_DELAY_MS: "500"
   # Drain after SIGTERM: readiness answers 503 and the Pod keeps serving this long before it closes. Together with the
   # 10 seconds a close may take it has to fit into terminationGracePeriodSeconds (30 in the Deployment).
   SHUTDOWN_DELAY_MS: "5000"

@@ -99,9 +99,9 @@ export function createCore() {
 /**
  * The web application over the in-memory store, with real JWT verification against a local key. With `probes`, routes
  * that exist only in tests exercise the guards and the error mapping apart from what the audit routes do with them.
- * It records metrics only when given `metrics`.
+ * It records metrics only when given `metrics`, and takes `load` and `isUnavailable` as main hands them over.
  */
-export async function createHarness(options: { probes?: boolean; pingFails?: boolean } & Pick<WebDeps, "metrics"> = {}) {
+export async function createHarness(options: { probes?: boolean; pingFails?: boolean } & Pick<WebDeps, "metrics" | "load" | "isUnavailable"> = {}) {
   const { store, clock, events, deps, useCases, record } = createCore();
   const keys = await createTestKeys();
   const logLines: string[] = [];
@@ -125,6 +125,8 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
     health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining },
     useCases,
     metrics: options.metrics,
+    load: options.load,
+    isUnavailable: options.isUnavailable,
   });
   if (options.probes) {
     const onRequest = authenticate(auth);

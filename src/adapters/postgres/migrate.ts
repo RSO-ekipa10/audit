@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import type pg from "pg";
 import { isUuid } from "../../domain/envelope.js";
 import type { Logger } from "../../usecases/ports.js";
+import { inTransaction, withClient } from "./with-client.js";
 
 // Whoever migrates takes this advisory lock, so a start and a new tenant never migrate at the same time. Advisory keys
 // share one space per database; this service numbers its keys from 726001.
@@ -84,16 +85,12 @@ async function applyPending(db: Db, target: Target, files: readonly MigrationFil
     const before = recorded.get(file.version);
     if (before === file.checksum) continue;
     if (before !== undefined) throw new Error(`Migration ${file.version} of schema ${target.schema} was changed after it was applied`);
-    if (target.ownTransactions) await db.query("BEGIN");
-    try {
+    const apply = async (): Promise<void> => {
       if (target.tenant) await withSearchPath(db, schema, () => db.query(file.sql));
       else await db.query(file.sql);
       await db.query(`INSERT INTO ${table} (version, checksum) VALUES ($1, $2)`, [file.version, file.checksum]);
-      if (target.ownTransactions) await db.query("COMMIT");
-    } catch (error) {
-      if (target.ownTransactions) await db.query("ROLLBACK");
-      throw error;
-    }
+    };
+    await (target.ownTransactions ? inTransaction(db, apply) : apply());
     applied.push(file.version);
     logger.info({ migration: file.version, schema: target.schema }, "Applied a migration");
   }
@@ -123,30 +120,39 @@ export async function listTenantSchemas(db: Db): Promise<string[]> {
  */
 export async function runMigrations(pool: pg.Pool, logger: Logger, directories: MigrationDirectories = MIGRATIONS_DIRS): Promise<MigrationReport> {
   const [sharedFiles, tenantFiles] = await Promise.all([readMigrationFiles(directories.shared), readMigrationFiles(directories.tenant)]);
-  const client = await pool.connect();
-  const report: MigrationReport = { shared: [], tenants: {} };
-  try {
-    await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
-    report.shared = await applyPending(client, { schema: "shared", tenant: false, ownTransactions: true }, sharedFiles, logger);
-    for (const schema of await listTenantSchemas(client)) {
-      const applied = await applyPending(client, { schema, tenant: true, ownTransactions: true }, tenantFiles, logger);
-      if (applied.length > 0) report.tenants[schema] = applied;
+  return withClient(pool, async (client) => {
+    const report: MigrationReport = { shared: [], tenants: {} };
+    try {
+      // The pool's statement timeout is for requests: a migration, or the wait for another instance's, may take longer.
+      await client.query("SET statement_timeout = 0");
+      await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
+      report.shared = await applyPending(client, { schema: "shared", tenant: false, ownTransactions: true }, sharedFiles, logger);
+      for (const schema of await listTenantSchemas(client)) {
+        const applied = await applyPending(client, { schema, tenant: true, ownTransactions: true }, tenantFiles, logger);
+        if (applied.length > 0) report.tenants[schema] = applied;
+      }
+    } finally {
+      // The pool gets the connection back without the lock and with its own timeout.
+      await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
+      await client.query("RESET statement_timeout");
     }
-  } finally {
-    // Released even when the unlock fails, so the pool gets the connection back.
-    await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]).finally(() => client.release());
-  }
-  return report;
+    return report;
+  });
 }
+
+// A new tenant waits for the migration lock while a starting instance goes through the schema of every tenant. Under
+// the 60 s after which the broker delivers the event a second time.
+const PROVISION_STATEMENT_TIMEOUT_MS = 30_000;
 
 /**
  * Gives the tenant a schema with every tenant file applied, and registers it; harmless to repeat. It runs inside the
  * caller's open transaction (the TenantCreated inbox records the event in the same one), so the lock ends with that
- * transaction and a rollback leaves no schema behind.
+ * transaction and a rollback leaves no schema behind. The longer statement timeout holds to the end of it as well.
  */
 export async function provisionTenantSchema(db: Db, tenantId: string, now: Date, logger: Logger, directories: MigrationDirectories = MIGRATIONS_DIRS): Promise<string[]> {
   const schema = tenantSchemaName(tenantId);
   const files = await readMigrationFiles(directories.tenant);
+  await db.query(`SET LOCAL statement_timeout = ${PROVISION_STATEMENT_TIMEOUT_MS}`);
   await db.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_LOCK_KEY]);
   const applied = await applyPending(db, { schema, tenant: true, ownTransactions: false }, files, logger);
   await db.query("INSERT INTO shared.tenant_registry (tenant_id, schema_name, created_at) VALUES ($1, $2, $3) ON CONFLICT (tenant_id) DO NOTHING", [
@@ -159,16 +165,5 @@ export async function provisionTenantSchema(db: Db, tenantId: string, now: Date,
 
 /** provisionTenantSchema in a transaction of its own: for the tests and for repairing one tenant by hand. */
 export async function migrateTenantSchema(pool: pg.Pool, tenantId: string, now: Date, logger: Logger, directories: MigrationDirectories = MIGRATIONS_DIRS): Promise<string[]> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const applied = await provisionTenantSchema(client, tenantId, now, logger, directories);
-    await client.query("COMMIT");
-    return applied;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
+  return withClient(pool, (client) => inTransaction(client, () => provisionTenantSchema(client, tenantId, now, logger, directories)));
 }

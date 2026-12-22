@@ -1,5 +1,7 @@
 import { errors } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { databaseUnavailable } from "../../src/adapters/postgres/unavailable.js";
+import { TenantNotReady } from "../../src/usecases/errors.js";
 import { TENANT_A, TENANT_B, createHarness } from "../support/harness.js";
 
 // The web layer around the audit routes: health probes, correlation id, problem details and the guard of the audit
@@ -99,6 +101,51 @@ describe("problem details", () => {
     expect(response.status).toBe(500);
     expect(response.body).toMatchObject({ code: "internal_error", detail: "The service failed to handle the request" });
     expect(JSON.stringify(response.body)).not.toContain("something unexpected");
+  });
+});
+
+describe("a service that cannot keep up", () => {
+  const admin = { roles: ["tenant-admin"], organization: [TENANT_A] };
+
+  it("answers 503 database_unavailable with Retry-After while the database is out of reach, without saying where it is", async () => {
+    const away = await createHarness({ isUnavailable: databaseUnavailable });
+    away.store.tenantTransaction = () => Promise.reject(Object.assign(new Error("connect ECONNREFUSED 10.1.2.3:5432"), { code: "ECONNREFUSED" }));
+    try {
+      for (const url of ["/v1/audit", "/v1/audit/verify"]) {
+        const response = await away.app.inject({ method: "GET", url, headers: await away.bearer(admin) });
+        expect(response.statusCode, url).toBe(503);
+        expect(response.headers["retry-after"]).toBe("5");
+        expect(response.json()).toMatchObject({ type: "urn:chance:problem:database-unavailable", code: "database_unavailable" });
+        expect(response.body).not.toContain("10.1.2.3");
+      }
+    } finally {
+      await away.app.close();
+    }
+  });
+
+  it("refuses a request over the limit before its token is checked, and still answers the probes", async () => {
+    const busy = await createHarness({ load: { maxInFlight: 1 } });
+    let finish: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      busy.store.tenantTransaction = () =>
+        new Promise((_done, fail) => {
+          finish = () => fail(new TenantNotReady(TENANT_A));
+          resolve();
+        });
+    });
+    const running = busy.app.inject({ method: "GET", url: "/v1/audit", headers: await busy.bearer(admin) });
+    await reached;
+    try {
+      const refused = await busy.app.inject({ method: "GET", url: "/v1/audit", headers: { "x-correlation-id": "corr-busy" } });
+      expect(refused.statusCode).toBe(503);
+      expect(refused.headers).toMatchObject({ "retry-after": "2", "x-correlation-id": "corr-busy" });
+      expect(refused.json()).toMatchObject({ code: "overloaded" });
+      for (const url of ["/health/live", "/health/ready"]) expect((await busy.app.inject({ method: "GET", url })).statusCode, url).toBe(200);
+    } finally {
+      finish();
+      expect((await running).json()).toMatchObject({ code: "tenant_not_ready" });
+      await busy.app.close();
+    }
   });
 });
 

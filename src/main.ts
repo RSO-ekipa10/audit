@@ -4,6 +4,7 @@ import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js
 import { NatsEventConsumer } from "./adapters/nats/nats-event-consumer.js";
 import { runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
@@ -53,7 +54,7 @@ async function main(): Promise<void> {
   let store: Store;
   let pool: pg.Pool | null = null;
   if (config.databaseUrl !== null) {
-    pool = createPool(config.databaseUrl, config.databasePoolMax);
+    pool = createPool(config.databaseUrl, config.databasePoolMax, config.databaseStatementTimeoutMs);
     pool.on("error", (error) => logger.error({ err: error }, "An idle database connection failed"));
     await migrate(pool, logger);
     store = new PostgresStore(pool, logger);
@@ -82,6 +83,8 @@ async function main(): Promise<void> {
   const app = buildApp({
     logger,
     metrics,
+    isUnavailable: databaseUnavailable,
+    load: config.load,
     auth: {
       issuer: config.auth.issuer,
       audience: config.auth.audience,

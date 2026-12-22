@@ -78,6 +78,8 @@ describe("provisionTenantSchema", () => {
 
     const steps = statements.map(({ sql, values }) => (sql.includes("set_config") ? `path ${String(values?.[0])}` : sql.split(" (")[0]));
     expect(steps).toEqual([
+      // Before the lock: a starting instance may hold it for longer than a request's statement gets.
+      "SET LOCAL statement_timeout = 30000",
       "SELECT pg_advisory_xact_lock($1)",
       `CREATE SCHEMA IF NOT EXISTS "${SCHEMA_A}"`,
       `CREATE TABLE IF NOT EXISTS "${SCHEMA_A}".schema_migrations`,

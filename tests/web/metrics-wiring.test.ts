@@ -33,7 +33,7 @@ describe("src/main.ts", () => {
   });
 
   it("reports the pool the store works on", () => {
-    expect(main).toMatch(/pool = createPool\(config\.databaseUrl, config\.databasePoolMax\);.*store = new PostgresStore\(pool, logger\);/);
+    expect(main).toMatch(/pool = createPool\(config\.databaseUrl, config\.databasePoolMax, config\.databaseStatementTimeoutMs\);.*store = new PostgresStore\(pool, logger\);/);
   });
 
   it("serves the metrics on METRICS_PORT, before the API starts to listen", () => {

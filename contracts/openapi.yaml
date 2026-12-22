@@ -248,10 +248,12 @@ components:
       description: |
         Ask again after `Retry-After` seconds. The code says why: `identity_provider_unavailable` (the identity
         provider's signing keys cannot be fetched, so the token cannot be checked; it need not be wrong),
-        `tenant_not_ready` (the tenant has no log yet, its TenantCreated is still on the way) or, for
-        `GET /v1/audit/verify` only, `verify_busy` (a check of the caller's tenant is running already, or as many checks
-        run as the service allows at once). A token that is wrong (expired, a bad signature, another issuer or
-        audience, an unknown key id, malformed) is a `401`.
+        `tenant_not_ready` (the tenant has no log yet, its TenantCreated is still on the way), `database_unavailable`
+        (the service's database is out of reach, or too busy to answer in time), `overloaded` (the service has too many
+        requests in progress; this one was refused before its token was looked at) or, for `GET /v1/audit/verify` only,
+        `verify_busy` (a check of the caller's tenant is running already, or as many checks run as the service allows
+        at once). Both endpoints only read, so repeating a request is always safe. A token that is wrong (expired, a bad
+        signature, another issuer or audience, an unknown key id, malformed) is a `401`.
       headers:
         Retry-After:
           description: Seconds to wait before asking again

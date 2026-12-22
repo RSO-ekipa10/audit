@@ -65,7 +65,7 @@ event to one entry.
 ## When something fails
 
 audit calls no other service, so what can fail under it is the identity provider, which it asks for the signing keys
-only, and the broker.
+only, the broker, and its own database.
 
 - **Identity provider.** The keys are fetched with the first token, again after 10 minutes and for a key id the set
   lacks, 3 s at most each time. When that fails, the last keys stand in for up to an hour after they were fetched, with
@@ -76,6 +76,16 @@ only, and the broker.
   so the events published meanwhile are recorded once it is back.
 - **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s
   for as long as it takes. No event is given up, and nobody waits for one: the publishers never call audit.
+- **Database.** A request fails with `503 database_unavailable` and `Retry-After: 5` when there is no connection within
+  3 s (the database is down, starting or its pool is full) or a statement takes longer than
+  `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement, and a transaction nobody goes on with for twice as
+  long, so neither keeps a connection from the others. Two things may take longer: the migrations at start have no
+  limit, and a new tenant's schema gets 30 s a statement, as it may have to wait for another Pod's migrations. A
+  verification needs no exception, since each of its statements reads 500 entries.
+- **Too much at once.** With `MAX_REQUESTS_IN_FLIGHT` requests in progress, or an event loop that lags more than
+  `MAX_EVENT_LOOP_DELAY_MS`, a request is refused at once with `503 overloaded` and `Retry-After: 2`, before its token is
+  checked (`src/web/load-shedding.ts`). The probes are never refused: a Pod restarted for being busy only gets busier.
+  The limit of verifications (see [API](#api)) keeps the most expensive request from using up the rest.
 
 ## Layout
 
@@ -87,7 +97,7 @@ only, and the broker.
 | `src/adapters/memory/` | A store in memory that behaves like the PostgreSQL one, for `APP_ENV=local` and the unit tests |
 | `src/adapters/nats/`, `src/adapters/events/` | The durable consumers, and what becomes of a delivery: acknowledged, sent again after a wait, or terminated |
 | `src/adapters/metrics/` | The request metrics: the registry, the hook that counts every answer and the listener of `GET /metrics` |
-| `src/web/` | The Fastify application: the token check (`auth.ts`), problem details, the probes and the two audit routes |
+| `src/web/` | The Fastify application: the token check (`auth.ts`, `signing-keys.ts`), the limit at the door (`load-shedding.ts`), problem details, the probes and the two audit routes |
 | `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
 | `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema |
 | `contracts/` | OpenAPI, AsyncAPI and the page that explains the log |
@@ -103,6 +113,8 @@ only, and the broker.
 | `PORT` | Port of the HTTP server, default 8080 |
 | `METRICS_PORT` | Port of the listener that serves `GET /metrics`, default 9464 (1 to 65535); never the same as `PORT` (see "Metrics") |
 | `DATABASE_URL`, `DATABASE_POOL_MAX` | The service's own PostgreSQL database (required); pool size 1 to 50, default 5 |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | The longest one statement may take, waits for a lock included; default 5000 (100 to 60000) |
+| `MAX_REQUESTS_IN_FLIGHT`, `MAX_EVENT_LOOP_DELAY_MS` | When requests are refused with `503 overloaded`: this many in progress, default 100 (1 to 10000), or a mean event-loop delay of the last second above this, default 500 (20 to 10000) |
 | `NATS_URL` | NATS server with JetStream (required) |
 | `AUTH_JWKS_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` | Where the token signing keys are, the issuer and the audience (`chance`); required; tokens are always verified |
 | `AUTH_ROLES_CLAIM`, `AUTH_TENANT_CLAIM` | Claim paths, default `realm_access.roles` (read for `platform-admin` only) and `organization` (exactly one organization; its group `/tenant-admin` or `/trader` in `organization.<alias>.groups` is the tenant role, token contract v2) |
