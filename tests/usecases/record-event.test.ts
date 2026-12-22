@@ -128,6 +128,7 @@ describe("recording an event", () => {
     let failCommit = true;
     const store: Store = {
       ping: () => memory.ping(),
+      purgeInbox: (olderThan) => memory.purgeInbox(olderThan),
       tenantTransaction: (tenantId, work, options) =>
         memory.tenantTransaction(
           tenantId,

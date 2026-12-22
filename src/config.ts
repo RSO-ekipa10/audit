@@ -22,8 +22,14 @@ export interface Config {
   /** Null only in local mode: the service then keeps its data in memory. */
   databaseUrl: string | null;
   databasePoolMax: number;
+  /** The longest one statement may take, waits for a lock included. */
+  databaseStatementTimeoutMs: number;
+  /** When the service refuses requests at the door: too many in progress, or an event loop that lags this much. */
+  load: { maxInFlight: number; maxEventLoopDelayMs: number };
   /** Null only in local mode: the service then consumes no events. */
   natsUrl: string | null;
+  /** How long the publishers' streams keep a message, the same setting in every service; the inbox outlasts it. */
+  streamMaxAgeDays: number;
   auth: AuthConfig;
   /**
    * After SIGTERM the service answers 503 on the readiness probe and keeps serving for this long, so the load balancer
@@ -114,7 +120,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel,
     databaseUrl,
     databasePoolMax: integer("DATABASE_POOL_MAX", 5, 1, 50),
+    databaseStatementTimeoutMs: integer("DATABASE_STATEMENT_TIMEOUT_MS", 5000, 100, 60_000),
+    load: {
+      maxInFlight: integer("MAX_REQUESTS_IN_FLIGHT", 100, 1, 10_000),
+      maxEventLoopDelayMs: integer("MAX_EVENT_LOOP_DELAY_MS", 500, 20, 10_000),
+    },
     natsUrl,
+    streamMaxAgeDays: integer("STREAM_MAX_AGE_DAYS", 30, 1, 365),
     auth,
     // A local run gets no traffic routed to it, so it does not wait.
     shutdownDelayMs: integer("SHUTDOWN_DELAY_MS", isLocal ? 0 : 5000, 0, MAX_SHUTDOWN_DELAY_MS),

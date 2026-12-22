@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type pg from "pg";
@@ -278,6 +282,21 @@ describe("the store", () => {
     // The registry row went with the schema, or the tenant would look ready and have no table.
     const registered = await pool.query<{ tenant_id: string }>("SELECT tenant_id FROM shared.tenant_registry WHERE tenant_id = ANY($1::uuid[])", [[kept, dropped]]);
     expect(registered.rows).toEqual([{ tenant_id: kept }]);
+  });
+
+  it("lets the files of a new tenant take longer than the pool lets a statement take, on the server and in the driver", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "audit-slow-"));
+    // Past the 0.1 s of the server and the second more that the driver waits.
+    await writeFile(join(folder, "001_slow.sql"), "SELECT pg_sleep(1.5);");
+    const directory = pathToFileURL(`${folder}/`);
+    const hurried = createPool(container.getConnectionUri(), 1, 100);
+    try {
+      await expect(migrateTenantSchema(hurried, tenant(14), NOW, logger, { shared: directory, tenant: directory })).resolves.toEqual(["001_slow.sql"]);
+      await expect(hurried.query("SELECT pg_sleep(1.5)")).rejects.toMatchObject({ code: "57014" });
+    } finally {
+      await hurried.end();
+      await rm(folder, { recursive: true });
+    }
   });
 
   it("answers the readiness ping", async () => {

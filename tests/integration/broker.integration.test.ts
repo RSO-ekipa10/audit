@@ -209,6 +209,47 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 3, brokenAtSeq: null });
   });
 
+  it("stop after the event in hand and give the other fetched ones back, so the next instance need not wait for them", async () => {
+    const id = tenant(7);
+    const { stream, consumer: durable, subjects: filterSubject } = streamOf("markets");
+    await publishTenantCreated(id, 60);
+    await whileConsuming(async () => {
+      await logHas(id, 1);
+      await nothingPending();
+    });
+    for (const n of [61, 62, 63, 64]) await publish("markets", "MarketOpened", id, eventId(n), { marketId: `m-${n}` });
+
+    const record = streamHandlers(deps).find((entry) => entry.stream.stream === stream)?.handler;
+    let handled = 0;
+    let goOn: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (goOn = resolve));
+    const leaving = new NatsEventConsumer(natsUrl, logger, [
+      {
+        stream,
+        durable,
+        filterSubject,
+        handler: async (event) => {
+          handled += 1;
+          await held;
+          await record?.(event);
+        },
+      },
+    ]);
+    leaving.start();
+    await settles(async () => expect((await manager.consumers.info(stream, durable)).num_ack_pending).toBe(4));
+    const stopping = leaving.stop();
+    goOn();
+    await stopping;
+    expect(handled).toBe(1);
+
+    // Well under the minute after which the broker would deliver them again by itself.
+    await whileConsuming(async () => {
+      await settles(() => logHas(id, 5), 20_000);
+      await nothingPending();
+    });
+    expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 5, brokenAtSeq: null });
+  });
+
   it("drop an event with a lone surrogate in its id or its data, which PostgreSQL could not keep as it was, and record the one behind it", async () => {
     const id = tenant(5);
     const mark = logger.lines.length;

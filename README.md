@@ -38,7 +38,7 @@ time), `recorded_at`, `correlation_id`, `causation_id`, `payload` (the data as r
 so the log holds no personal data that it could never erase), `prev_hash` and `hash`.
 
 - **Append-only.** A trigger refuses UPDATE, DELETE and TRUNCATE on `audit_entries`, and no code path changes or removes
-  an entry. Nothing is ever purged.
+  an entry. The log is never purged; only the ids of long-handled events are (see [Events](#events)).
 - **Hash chain.** `hash` is SHA-256 over the previous entry's hash (32 zero bytes before `seq` 1) and the canonical text
   of the entry's other fields (sorted keys, no whitespace, UTF-8), so a changed or removed entry breaks the chain at
   that entry. [`contracts/README.md`](contracts/README.md) has the exact rule, a worked example and a checker in Python.
@@ -62,6 +62,40 @@ without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 
 Several Pods may run: the advisory lock lines up a tenant's appends, and the inbox and the unique event id keep every
 event to one entry.
 
+The inbox forgets an event a day after its stream has: once an hour the rows older than `STREAM_MAX_AGE_DAYS` plus a day
+are deleted (`src/adapters/inbox-purge.ts`), in batches. Sooner would be wrong, since a durable consumer that has to be
+made again starts at the stream's first message. Even then no entry would be written twice: the log's own unique event
+id refuses it, for as long as the log exists.
+
+## When something fails
+
+audit calls no other service, so what can fail under it is the identity provider, which it asks for the signing keys
+only, the broker, and its own database.
+
+- **Identity provider.** The keys are fetched with the first token, again after 10 minutes and for a key id the set
+  lacks, 3 s at most each time (`src/web/signing-keys.ts`). Keys at hand answer at once, also while they are fetched
+  again, and when that fails they stand in for up to an hour after they were fetched, with one new attempt every 10 s. So
+  an outage shows only after that hour, on a Pod that never had the keys, or for a token with a new key id. The answer
+  is then `503 identity_provider_unavailable` with `Retry-After: 5` and not a 401, since the token may well be fine.
+- **Broker.** The log stays readable. The consumers try again after 2, 4 ... 30 s, and the broker keeps their position,
+  so the events published meanwhile are recorded once it is back. A Pod that stops finishes the event in hand and gives
+  the others it had fetched back, for the next Pod; a broker that hangs cannot hold it up.
+- **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s
+  for as long as it takes. No event is given up, and nobody waits for one: the publishers never call audit.
+- **Database.** A request fails with `503 database_unavailable` and `Retry-After: 5` when there is no connection within
+  3 s (the database is down, starting or its pool is full) or a statement takes longer than
+  `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement; when it says nothing at all (it hangs, or the network
+  is gone), the service gives up a second later and closes the connection. PostgreSQL also ends a transaction nobody goes
+  on with, after twice that time and at least 10 s, so nothing keeps a connection from the others. Two things may take
+  longer: the migrations at start have a connection of their own without limits, and each statement that makes a new
+  tenant's schema gets 30 s, as it may have to wait for another Pod's migrations. A verification needs no exception,
+  since each of its statements reads 500 entries.
+- **Too much at once.** With `MAX_REQUESTS_IN_FLIGHT` requests in progress, or an event loop that lags more than
+  `MAX_EVENT_LOOP_DELAY_MS`, a request is refused at once with `503 overloaded` and `Retry-After: 2`, before its token is
+  checked (`src/web/load-shedding.ts`). One that is still sending its body does not count, so nobody can hold a place
+  without asking for something. The probes are never refused: a Pod restarted for being busy only gets busier.
+  The limit of verifications (see [API](#api)) keeps the most expensive request from using up the rest.
+
 ## Layout
 
 | Path | What is there |
@@ -71,8 +105,9 @@ event to one entry.
 | `src/adapters/postgres/` | The migration runner, the store with its repositories, and `tenant-scope.ts`, the one function that picks a tenant's schema |
 | `src/adapters/memory/` | A store in memory that behaves like the PostgreSQL one, for `APP_ENV=local` and the unit tests |
 | `src/adapters/nats/`, `src/adapters/events/` | The durable consumers, and what becomes of a delivery: acknowledged, sent again after a wait, or terminated |
+| `src/adapters/inbox-purge.ts` | The hourly deletion of old inbox rows |
 | `src/adapters/metrics/` | The request metrics: the registry, the hook that counts every answer and the listener of `GET /metrics` |
-| `src/web/` | The Fastify application: the token check (`auth.ts`), problem details, the probes and the two audit routes |
+| `src/web/` | The Fastify application: the token check (`auth.ts`, `signing-keys.ts`), the limit at the door (`load-shedding.ts`), problem details, the probes and the two audit routes |
 | `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
 | `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema |
 | `contracts/` | OpenAPI, AsyncAPI and the page that explains the log |
@@ -88,7 +123,10 @@ event to one entry.
 | `PORT` | Port of the HTTP server, default 8080 |
 | `METRICS_PORT` | Port of the listener that serves `GET /metrics`, default 9464 (1 to 65535); never the same as `PORT` (see "Metrics") |
 | `DATABASE_URL`, `DATABASE_POOL_MAX` | The service's own PostgreSQL database (required); pool size 1 to 50, default 5 |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | The longest one statement may take, waits for a lock included; default 5000 (100 to 60000) |
+| `MAX_REQUESTS_IN_FLIGHT`, `MAX_EVENT_LOOP_DELAY_MS` | When requests are refused with `503 overloaded`: this many in progress, default 100 (1 to 10000), or a mean event-loop delay of the last second above this, default 500 (20 to 10000) |
 | `NATS_URL` | NATS server with JetStream (required) |
+| `STREAM_MAX_AGE_DAYS` | How long the streams keep a message, default 30 (1 to 365); the same in every service, since the inbox keeps the ids a day longer |
 | `AUTH_JWKS_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` | Where the token signing keys are, the issuer and the audience (`chance`); required; tokens are always verified |
 | `AUTH_ROLES_CLAIM`, `AUTH_TENANT_CLAIM` | Claim paths, default `realm_access.roles` (read for `platform-admin` only) and `organization` (exactly one organization; its group `/tenant-admin` or `/trader` in `organization.<alias>.groups` is the tenant role, token contract v2) |
 | `SHUTDOWN_DELAY_MS` | After SIGTERM, how long readiness answers 503 before the server closes; default 5000 (0 locally), at most 15000 |
@@ -152,10 +190,16 @@ docker compose up -d --build  # PostgreSQL, NATS and audit; compose.yaml explain
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```
 
-Two things that no test runs are checked by their text. `tests/web/metrics-wiring.test.ts` reads the metrics lines of
-`src/main.ts`, which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port: the
-chart lints and renders without the scrape annotations, the port name or the NetworkPolicy rule, and nothing else
-would notice that Prometheus has stopped scraping.
+The pipeline runs the integration tests on every pull request too.
+
+What [When something fails](#when-something-fails) promises is tested without Docker too: `tests/outages.test.ts` starts
+`src/main.ts` against small stand-ins for the identity provider, PostgreSQL and NATS (`tests/support`) that hang, go away
+and come back.
+
+Two things are checked by their text only. `tests/web/metrics-wiring.test.ts` reads the metrics lines of `src/main.ts`,
+which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port: the chart lints and
+renders without the scrape annotations, the port name or the NetworkPolicy rule, and nothing else would notice that
+Prometheus has stopped scraping.
 
 **Run it end to end**, with no cluster and no identity provider. Start PostgreSQL and NATS, build the service and start
 it with every setting given, as in production; the key set address is the script's:

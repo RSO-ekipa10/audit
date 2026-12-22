@@ -28,6 +28,7 @@ function serving(log: readonly AuditEntry[]) {
   let open = 0;
   const store: Store = {
     ping: () => Promise.resolve(),
+    purgeInbox: () => Promise.reject(new Error("a verification purges nothing")),
     tenantTransaction: async (_tenantId, work) => {
       seen.transactions += 1;
       open += 1;
@@ -206,7 +207,7 @@ describe("verifications at once", () => {
 
   it("gives the place back when a verification fails, the tenant's own one too", async () => {
     const { core } = await recorded(1);
-    const down: Store = { ping: () => Promise.resolve(), tenantTransaction: () => Promise.reject(new Error("the database is down")) };
+    const down: Store = { ...serving([]).store, tenantTransaction: () => Promise.reject(new Error("the database is down")) };
     const useCases = createUseCases(over(core.deps, down), { maxConcurrentVerifies: 1 });
     for (let attempt = 1; attempt <= 3; attempt += 1) await expect(useCases.verifyChain(TENANT_A)).rejects.toThrow("the database is down");
     await expect(useCases.verifyChain(TENANT_B)).rejects.toThrow("the database is down");

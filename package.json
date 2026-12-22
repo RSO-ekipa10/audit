@@ -17,6 +17,7 @@
     "e2e:local": "node scripts/e2e-local.mjs"
   },
   "dependencies": {
+    "@fastify/under-pressure": "^9.2.2",
     "@nats-io/jetstream": "^3.5.0",
     "@nats-io/transport-node": "^3.5.0",
     "fastify": "^5.12.8",

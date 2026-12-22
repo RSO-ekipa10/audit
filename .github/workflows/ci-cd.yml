@@ -39,6 +39,7 @@ jobs:
     with:
       service: audit # also the Helm release name and the prefix of the Secret audit-env
       deploy: false
+      integration-tests: true # npm run test:integration, on the runner's Docker
       dockerhub-username: ${{ vars.DOCKERHUB_USERNAME }}
       azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
       sha: ${{ inputs.sha }}

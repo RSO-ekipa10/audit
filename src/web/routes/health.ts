@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { NEVER_REFUSED } from "../load-shedding.js";
 import { HttpError } from "../problems.js";
 import { schemas } from "../schemas.js";
 
@@ -12,7 +13,7 @@ export interface HealthChecks {
 /** Kubernetes probes. No token needed; the gateway does not route them. */
 export function registerHealthRoutes(app: FastifyInstance, checks: HealthChecks): void {
   // Probes come every few seconds: log only their problems.
-  const options = { schema: schemas.health, logLevel: "warn" } as const;
+  const options = { ...NEVER_REFUSED, schema: schemas.health, logLevel: "warn" } as const;
 
   // Up as soon as the service listens; migrations ran before the server started.
   app.get("/health/startup", options, () => ({ status: "up" }));

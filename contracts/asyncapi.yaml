@@ -12,7 +12,8 @@ info:
     - One durable pull consumer per stream with explicit acknowledgement, named `audit-<service>` (`audit-tenants`,
       `audit-payments`, `audit-markets`, `audit-trading`). A message is acknowledged once its entry is committed to
       the tenant's log, and the event id is stored in the same transaction (an inbox), so a redelivered message
-      changes nothing.
+      changes nothing. The id is kept a day longer than the streams keep a message (`STREAM_MAX_AGE_DAYS`, equal in
+      every service).
     - A stream that is not there yet is logged and asked for again; the service starts without it.
     - Every event with a valid envelope is recorded, **whatever its type**: an unknown type is kept with its data as
       it arrived, so another service's new event needs no change here. A message that is no CloudEvent with

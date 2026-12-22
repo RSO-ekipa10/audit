@@ -19,8 +19,8 @@ const matches = (entry: AuditEntry, query: EntryQuery): boolean =>
  */
 export class MemoryStore implements Store {
   private readonly tenants = new Set<string>();
-  /** "consumer event-id" pairs, like the primary key of shared.inbox. */
-  private readonly processed = new Set<string>();
+  /** When each event was handled, by "consumer event-id", like the primary key of shared.inbox. */
+  private readonly processed = new Map<string, Date>();
   private readonly logs = new Map<string, AuditEntry[]>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -36,18 +36,24 @@ export class MemoryStore implements Store {
     return run;
   }
 
+  purgeInbox(olderThan: Date): Promise<number> {
+    const old = [...this.processed].filter(([, at]) => at < olderThan);
+    for (const [key] of old) this.processed.delete(key);
+    return Promise.resolve(old.length);
+  }
+
   private async runOne<T>(tenantId: string, work: (repositories: TenantRepositories) => Promise<T>, options: TenantTransactionOptions): Promise<T> {
     if (!this.tenants.has(tenantId) && options.provisionAt === undefined) throw new TenantNotReady(tenantId);
     const committed = this.logs.get(tenantId) ?? [];
     const staged: AuditEntry[] = [];
-    const stagedInbox = new Set<string>();
+    const stagedInbox = new Map<string, Date>();
     const all = (): AuditEntry[] => [...committed, ...staged];
 
     const inbox: InboxRepository = {
-      markProcessed: (consumer, event) => {
+      markProcessed: (consumer, event, at) => {
         const key = `${consumer} ${event.id}`;
         if (this.processed.has(key) || stagedInbox.has(key)) return Promise.resolve(false);
-        stagedInbox.add(key);
+        stagedInbox.set(key, at);
         return Promise.resolve(true);
       },
     };
@@ -66,7 +72,7 @@ export class MemoryStore implements Store {
     const result = await work({ inbox, entries });
     this.tenants.add(tenantId);
     this.logs.set(tenantId, all());
-    for (const key of stagedInbox) this.processed.add(key);
+    for (const [key, at] of stagedInbox) this.processed.set(key, at);
     return result;
   }
 }

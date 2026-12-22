@@ -13,10 +13,11 @@ const NOW = new Date("2026-11-01T10:00:00.000Z");
 
 /** A client that records each statement and answers the two reads the runner makes. */
 function recordingDb(recorded: { version: string; checksum: string }[] = []) {
-  const statements: { sql: string; values: unknown[] | undefined }[] = [];
+  const statements: { sql: string; values: unknown[] | undefined; limitMs?: number | undefined }[] = [];
   const db = {
-    query: (sql: string, values?: unknown[]) => {
-      statements.push({ sql, values });
+    query: (statement: string | { text: string; values: unknown[]; query_timeout?: number }, given?: unknown[]) => {
+      const { text: sql, values, query_timeout: limitMs } = typeof statement === "string" ? { text: statement, values: given } : statement;
+      statements.push({ sql, values, limitMs });
       if (sql.startsWith("SELECT version, checksum")) return Promise.resolve({ rows: recorded });
       if (sql.includes("current_setting('search_path')")) return Promise.resolve({ rows: [{ path: '"$user", public' }] });
       return Promise.resolve({ rows: [] });
@@ -78,6 +79,8 @@ describe("provisionTenantSchema", () => {
 
     const steps = statements.map(({ sql, values }) => (sql.includes("set_config") ? `path ${String(values?.[0])}` : sql.split(" (")[0]));
     expect(steps).toEqual([
+      // Before the lock: a starting instance may hold it for longer than a request's statement gets.
+      "SET LOCAL statement_timeout = 30000",
       "SELECT pg_advisory_xact_lock($1)",
       `CREATE SCHEMA IF NOT EXISTS "${SCHEMA_A}"`,
       `CREATE TABLE IF NOT EXISTS "${SCHEMA_A}".schema_migrations`,
@@ -94,6 +97,8 @@ describe("provisionTenantSchema", () => {
       `INSERT INTO "${SCHEMA_A}".schema_migrations`,
       "INSERT INTO shared.tenant_registry",
     ]);
+    // The driver waits a little longer than the server lets each of them take, the files as well as the lock.
+    expect(new Set(statements.slice(1).map(({ limitMs }) => limitMs))).toEqual(new Set([31_000]));
     // Inside the caller's transaction: no BEGIN or COMMIT of its own.
     expect(statements.some(({ sql }) => /^(BEGIN|COMMIT)/.test(sql))).toBe(false);
     expect(statements.at(-1)?.values).toEqual([TENANT_A, SCHEMA_A, NOW]);

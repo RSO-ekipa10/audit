@@ -24,6 +24,27 @@ export function inboxRepository(db: Queryable): InboxRepository {
   };
 }
 
+const INBOX_PURGE_BATCH = 5000;
+
+/**
+ * In batches, each a statement of its own: the first purge meets everything since the service began, and a single DELETE
+ * that ran into the statement timeout would do so every time. inbox_processed_idx finds the rows.
+ */
+export async function purgeInbox(db: Queryable, olderThan: Date): Promise<number> {
+  let purged = 0;
+  let removed: number;
+  do {
+    const { rowCount } = await db.query(
+      `DELETE FROM shared.inbox
+        WHERE (consumer, event_id) IN (SELECT consumer, event_id FROM shared.inbox WHERE processed_at < $1 ORDER BY processed_at LIMIT ${INBOX_PURGE_BATCH})`,
+      [olderThan],
+    );
+    removed = rowCount ?? 0;
+    purged += removed;
+  } while (removed >= INBOX_PURGE_BATCH);
+  return purged;
+}
+
 interface EntryRow {
   seq: string;
   event_id: string;

@@ -1,19 +1,21 @@
-import { createRemoteJWKSet } from "jose";
 import type pg from "pg";
+import { InboxPurge, inboxKeepMs } from "./adapters/inbox-purge.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
 import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js";
 import { NatsEventConsumer } from "./adapters/nats/nats-event-consumer.js";
 import { runMigrations } from "./adapters/postgres/migrate.js";
-import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { PostgresStore, createMigrationPool, createPool } from "./adapters/postgres/postgres-store.js";
+import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
-import { createShutdown } from "./shutdown.js";
+import { createShutdown, registerShutdownSignals } from "./shutdown.js";
 import { createUseCases } from "./usecases/application.js";
 import type { Logger, Store } from "./usecases/ports.js";
 import { streamHandlers } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
 import { tenantOfRequest } from "./web/auth.js";
+import { signingKeys } from "./web/signing-keys.js";
 
 // Composition root: configuration -> adapters -> use cases -> web application. Nothing else wires things together.
 
@@ -22,16 +24,22 @@ const MIGRATION_ATTEMPTS = 10;
 const MIGRATION_RETRY_MS = 3000;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function migrate(pool: pg.Pool, logger: Logger): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await runMigrations(pool, logger);
-      return;
-    } catch (error) {
-      if (attempt >= MIGRATION_ATTEMPTS) throw error;
-      logger.warn({ attempt, err: error }, "The database is not ready for migrations, trying again");
-      await sleep(MIGRATION_RETRY_MS);
+async function migrate(databaseUrl: string, logger: Logger): Promise<void> {
+  const pool = createMigrationPool(databaseUrl);
+  pool.on("error", (error) => logger.warn({ err: error }, "The connection for the migrations failed while idle"));
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await runMigrations(pool, logger);
+        return;
+      } catch (error) {
+        if (attempt >= MIGRATION_ATTEMPTS) throw error;
+        logger.warn({ attempt, err: error }, "The database is not ready for migrations, trying again");
+        await sleep(MIGRATION_RETRY_MS);
+      }
     }
+  } finally {
+    await pool.end();
   }
 }
 
@@ -53,9 +61,9 @@ async function main(): Promise<void> {
   let store: Store;
   let pool: pg.Pool | null = null;
   if (config.databaseUrl !== null) {
-    pool = createPool(config.databaseUrl, config.databasePoolMax);
+    pool = createPool(config.databaseUrl, config.databasePoolMax, config.databaseStatementTimeoutMs);
     pool.on("error", (error) => logger.error({ err: error }, "An idle database connection failed"));
-    await migrate(pool, logger);
+    await migrate(config.databaseUrl, logger);
     store = new PostgresStore(pool, logger);
   } else {
     logger.warn({}, "DATABASE_URL is not set: the log stays in memory (APP_ENV=local)");
@@ -73,6 +81,8 @@ async function main(): Promise<void> {
           streamHandlers(deps).map(({ stream, handler }) => ({ stream: stream.stream, durable: stream.consumer, filterSubject: stream.subjects, handler })),
         );
 
+  const inboxPurge = new InboxPurge({ ...deps, keepMs: inboxKeepMs(config.streamMaxAgeDays) });
+
   // True from the first SIGTERM on; the readiness probe reads it.
   let shuttingDown = false;
 
@@ -82,10 +92,14 @@ async function main(): Promise<void> {
   const app = buildApp({
     logger,
     metrics,
+    isUnavailable: databaseUnavailable,
+    load: config.load,
     auth: {
       issuer: config.auth.issuer,
       audience: config.auth.audience,
-      getKey: createRemoteJWKSet(new URL(config.auth.jwksUrl), { timeoutDuration: 3000 }),
+      getKey: signingKeys(new URL(config.auth.jwksUrl), {
+        onStale: (error) => logger.warn({ err: error }, "The signing keys cannot be fetched again; the last ones stand in"),
+      }),
       rolesClaim: config.auth.rolesClaim,
       tenantClaim: config.auth.tenantClaim,
     },
@@ -99,6 +113,7 @@ async function main(): Promise<void> {
 
   await app.listen({ host: "0.0.0.0", port: config.port });
   consumer?.start();
+  inboxPurge.start();
 
   // Graceful shutdown (SIGTERM from Kubernetes, SIGINT from a terminal); order and timing are in src/shutdown.ts.
   const shutdown = createShutdown(
@@ -114,6 +129,7 @@ async function main(): Promise<void> {
       // The message in hand is finished and acknowledged first; the rest stays on the broker for the next instance.
       stopConsumers: async () => {
         await consumer?.stop();
+        await inboxPurge.stop();
       },
       closeDatabase: async () => {
         await pool?.end();
@@ -121,8 +137,7 @@ async function main(): Promise<void> {
     },
     { logger, delayMs: config.shutdownDelayMs, exit: (code) => process.exit(code) },
   );
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  process.once("SIGINT", () => void shutdown("SIGINT"));
+  registerShutdownSignals(process, shutdown);
 }
 
 main().catch((error: unknown) => {

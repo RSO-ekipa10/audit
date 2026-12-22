@@ -33,6 +33,12 @@ describe("an append-only log", () => {
   it("has no port method that changes or removes an entry", () => {
     const methods = [...text("usecases/ports.ts").matchAll(/^ {2}(\w+)[<(]/gm)].map((match) => match[1] ?? "");
     expect(methods.length).toBeGreaterThan(0);
-    expect(methods.filter((name) => /^(update|delete|remove|purge|truncate|clear|set|save|replace|edit|modify)/i.test(name))).toEqual([]);
+    // purgeInbox forgets the ids of handled events, in a table of its own.
+    expect(methods.filter((name) => /^(update|delete|remove|purge|truncate|clear|set|save|replace|edit|modify)/i.test(name))).toEqual(["purgeInbox"]);
+  });
+
+  it("deletes from the inbox and from nothing else", () => {
+    const deleted = SOURCES.flatMap((file) => [...text(file).matchAll(/\bDELETE\s+FROM\s+(\S+)/gi)].map((match) => match[1]));
+    expect(deleted).toEqual(["shared.inbox"]);
   });
 });

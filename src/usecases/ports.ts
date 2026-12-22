@@ -72,6 +72,8 @@ export interface Store {
    * picked; TenantNotReady when it has none.
    */
   tenantTransaction<T>(tenantId: string, work: (repositories: TenantRepositories) => Promise<T>, options?: TenantTransactionOptions): Promise<T>;
+  /** Forgets the events handled before `olderThan`, whatever their tenant, and returns how many; their entries stay. */
+  purgeInbox(olderThan: Date): Promise<number>;
 }
 
 export interface UseCaseDeps {

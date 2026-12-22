@@ -1,8 +1,9 @@
 import pg from "pg";
 import type { Logger, Store, TenantRepositories, TenantTransactionOptions } from "../../usecases/ports.js";
 import { provisionTenantSchema, tenantSchemaName } from "./migrate.js";
-import { entryRepository, inboxRepository } from "./postgres-repositories.js";
+import { entryRepository, inboxRepository, purgeInbox } from "./postgres-repositories.js";
 import { useTenantSchema } from "./tenant-scope.js";
+import { inTransaction, withClient } from "./with-client.js";
 
 const quiet: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -23,24 +24,38 @@ export class PostgresStore implements Store {
   async tenantTransaction<T>(tenantId: string, work: (repositories: TenantRepositories) => Promise<T>, options: TenantTransactionOptions = {}): Promise<T> {
     // A crafted id is refused before it costs a connection; useTenantSchema checks it again.
     tenantSchemaName(tenantId);
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      // TenantCreated makes its schema in the same transaction as its entry, so a rollback leaves no empty schema.
-      if (options.provisionAt !== undefined) await provisionTenantSchema(client, tenantId, options.provisionAt, this.logger);
-      await useTenantSchema(client, tenantId);
-      const result = await work({ inbox: inboxRepository(client), entries: entryRepository(client, tenantId) });
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      // A failed rollback must not hide why the work failed.
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+    return withClient(this.pool, (client) =>
+      inTransaction(client, async () => {
+        // TenantCreated makes its schema in the same transaction as its entry, so a rollback leaves no empty schema.
+        if (options.provisionAt !== undefined) await provisionTenantSchema(client, tenantId, options.provisionAt, this.logger);
+        await useTenantSchema(client, tenantId);
+        return work({ inbox: inboxRepository(client), entries: entryRepository(client, tenantId) });
+      }),
+    );
+  }
+
+  purgeInbox(olderThan: Date): Promise<number> {
+    return purgeInbox(this.pool, olderThan);
   }
 }
 
-/** Short connect timeout: a request waiting for the database fails fast instead of hanging. */
-export const createPool = (connectionString: string, max: number): pg.Pool => new pg.Pool({ connectionString, max, connectionTimeoutMillis: 3000, idleTimeoutMillis: 30_000 });
+/**
+ * A connection that cannot be had within 3 s fails the request instead of queueing it forever, and so does a statement
+ * after `statementTimeoutMs`, waits for a lock included. The server ends it, and pg itself a second later when the server
+ * says nothing at all (it hangs, or the network to it is gone). A transaction nobody goes on with ends after at least
+ * 10 s. So nothing holds one of the few connections for good.
+ */
+export function createPool(connectionString: string, max: number, statementTimeoutMs = 5000): pg.Pool {
+  return new pg.Pool({
+    connectionString,
+    max,
+    connectionTimeoutMillis: 3000,
+    idleTimeoutMillis: 30_000,
+    statement_timeout: statementTimeoutMs,
+    query_timeout: statementTimeoutMs + 1000,
+    idle_in_transaction_session_timeout: Math.max(10_000, 2 * statementTimeoutMs),
+  });
+}
+
+/** One connection without those limits: a migration, or the wait for another instance's, may take longer. */
+export const createMigrationPool = (connectionString: string): pg.Pool => new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 3000 });

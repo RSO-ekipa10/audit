@@ -3,8 +3,8 @@ import type { FastifyRequest } from "fastify";
 import { describe, expect, it } from "vitest";
 import { tenantOfRequest } from "../../src/web/auth.js";
 
-// src/main.ts opens ports and ends the process, so no test starts it. What only it decides about the metrics is read
-// from its text: where the tenant label comes from, whose pool is reported, the listener's port and its closing.
+// What only src/main.ts decides about the metrics is read from its text: where the tenant label comes from, whose pool
+// is reported, the listener's port and its closing. tests/outages.test.ts starts it, for what it does in an outage.
 
 const main = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8").replace(/\s+/g, " ");
 
@@ -33,7 +33,7 @@ describe("src/main.ts", () => {
   });
 
   it("reports the pool the store works on", () => {
-    expect(main).toMatch(/pool = createPool\(config\.databaseUrl, config\.databasePoolMax\);.*store = new PostgresStore\(pool, logger\);/);
+    expect(main).toMatch(/pool = createPool\(config\.databaseUrl, config\.databasePoolMax, config\.databaseStatementTimeoutMs\);.*store = new PostgresStore\(pool, logger\);/);
   });
 
   it("serves the metrics on METRICS_PORT, before the API starts to listen", () => {
