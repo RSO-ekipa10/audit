@@ -31,7 +31,7 @@ describe("loadConfig", () => {
       databaseUrl: production.DATABASE_URL,
       databasePoolMax: 5,
       databaseStatementTimeoutMs: 5000,
-      load: { maxInFlight: 100, maxEventLoopDelayMs: 500 },
+      load: { maxInFlight: 100, maxInFlightPerTenant: 50, maxEventLoopDelayMs: 500 },
       natsUrl: production.NATS_URL,
       streamMaxAgeDays: 30,
       auth: {
@@ -91,9 +91,14 @@ describe("loadConfig", () => {
   });
 
   it("takes the limits of a statement and of the requests in progress, none of which may be 0: that would refuse everything", () => {
-    const set = { DATABASE_STATEMENT_TIMEOUT_MS: "900", MAX_REQUESTS_IN_FLIGHT: "40", MAX_EVENT_LOOP_DELAY_MS: "250" };
-    expect(loadConfig({ ...production, ...set })).toMatchObject({ databaseStatementTimeoutMs: 900, load: { maxInFlight: 40, maxEventLoopDelayMs: 250 } });
+    const set = { DATABASE_STATEMENT_TIMEOUT_MS: "900", MAX_REQUESTS_IN_FLIGHT: "40", MAX_REQUESTS_IN_FLIGHT_PER_TENANT: "10", MAX_EVENT_LOOP_DELAY_MS: "250" };
+    expect(loadConfig({ ...production, ...set })).toMatchObject({ databaseStatementTimeoutMs: 900, load: { maxInFlight: 40, maxInFlightPerTenant: 10, maxEventLoopDelayMs: 250 } });
     for (const name of Object.keys(set)) expect(problemsOf({ ...production, [name]: "0" })).toEqual([expect.stringMatching(new RegExp(`^${name} must be an integer from`))]);
+  });
+
+  it("gives a tenant half of the places, rounded up, and never more than there are", () => {
+    expect(loadConfig({ ...production, MAX_REQUESTS_IN_FLIGHT: "7" }).load.maxInFlightPerTenant).toBe(4);
+    expect(problemsOf({ ...production, MAX_REQUESTS_IN_FLIGHT: "7", MAX_REQUESTS_IN_FLIGHT_PER_TENANT: "8" })).toEqual(["MAX_REQUESTS_IN_FLIGHT_PER_TENANT must be an integer from 1 to 7"]);
   });
 
   it("puts the metrics listener on 9464 unless METRICS_PORT says otherwise, in production and locally", () => {

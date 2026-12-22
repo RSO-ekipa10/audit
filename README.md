@@ -94,6 +94,8 @@ only, the broker, and its own database.
   `MAX_EVENT_LOOP_DELAY_MS`, a request is refused at once with `503 overloaded` and `Retry-After: 2`, before its token is
   checked (`src/web/load-shedding.ts`). One that is still sending its body does not count, so nobody can hold a place
   without asking for something. The probes are never refused: a Pod restarted for being busy only gets busier.
+  One organization gets at most `MAX_REQUESTS_IN_FLIGHT_PER_TENANT` of these places, by default half; its next request is
+  answered `429 tenant_busy`, so a busy organization slows down alone.
   The limit of verifications (see [API](#api)) keeps the most expensive request from using up the rest.
 
 ## Layout
@@ -124,6 +126,7 @@ only, the broker, and its own database.
 | `METRICS_PORT` | Port of the listener that serves `GET /metrics`, default 9464 (1 to 65535); never the same as `PORT` (see "Metrics") |
 | `DATABASE_URL`, `DATABASE_POOL_MAX` | The service's own PostgreSQL database (required); pool size 1 to 50, default 5 |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | The longest one statement may take, waits for a lock included; default 5000 (100 to 60000) |
+| `MAX_REQUESTS_IN_FLIGHT_PER_TENANT` | How many of `MAX_REQUESTS_IN_FLIGHT` one organization may have in progress before it gets `429 tenant_busy`, default half (1 to `MAX_REQUESTS_IN_FLIGHT`) |
 | `MAX_REQUESTS_IN_FLIGHT`, `MAX_EVENT_LOOP_DELAY_MS` | When requests are refused with `503 overloaded`: this many in progress, default 100 (1 to 10000), or a mean event-loop delay of the last second above this, default 500 (20 to 10000) |
 | `NATS_URL` | NATS server with JetStream (required) |
 | `STREAM_MAX_AGE_DAYS` | How long the streams keep a message, default 30 (1 to 365); the same in every service, since the inbox keeps the ids a day longer |

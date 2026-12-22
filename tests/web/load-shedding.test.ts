@@ -9,6 +9,7 @@ import { NEVER_REFUSED, registerLoadShedding } from "../../src/web/load-shedding
 import type { LoadLimits } from "../../src/web/load-shedding.js";
 import { registerProblemHandlers } from "../../src/web/problems.js";
 
+const TENANT_BUSY = { type: "urn:chance:problem:tenant-busy", title: "Too Many Requests", status: 429, code: "tenant_busy" };
 const OVERLOADED = { type: "urn:chance:problem:overloaded", title: "Service Unavailable", status: 503, code: "overloaded" };
 
 describe("load shedding", () => {
@@ -20,14 +21,15 @@ describe("load shedding", () => {
     const waiting: (() => void)[] = [];
     app = Fastify({ logger: false });
     registerProblemHandlers(app);
-    registerLoadShedding(app, limits);
+    // Stands in for the token check, which leaves the tenant on the request before the places are given out.
+    registerLoadShedding(app, limits, (request) => (request.headers["x-tenant"] as string | undefined) ?? null);
     app.get("/work", () => new Promise((resolve) => waiting.push(() => resolve({ done: true }))));
     app.get("/probe", NEVER_REFUSED, () => ({ ok: true }));
     return { waiting, finish: () => waiting.splice(0).forEach((end) => end()) };
   }
 
-  const get = async (url: string) => {
-    const response = await app.inject({ method: "GET", url });
+  const get = async (url: string, tenant?: string) => {
+    const response = await app.inject({ method: "GET", url, headers: tenant === undefined ? {} : { "x-tenant": tenant } });
     return { status: response.statusCode, retryAfter: response.headers["retry-after"], body: response.json<Record<string, unknown>>() };
   };
 
@@ -45,6 +47,51 @@ describe("load shedding", () => {
     await vi.waitFor(() => expect(waiting).toHaveLength(1));
     finish();
     await expect(next).resolves.toMatchObject({ status: 200 });
+  });
+
+  it("gives one tenant only its share: its next request is refused with 429, everybody else is served", async () => {
+    const { waiting, finish } = service({ maxInFlight: 10, maxInFlightPerTenant: 2 });
+    const running = [get("/work", "acme"), get("/work", "ACME")];
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+
+    await expect(get("/work", "acme")).resolves.toMatchObject({ status: 429, retryAfter: "2", body: TENANT_BUSY });
+    const others = [get("/work", "globex"), get("/work"), get("/work"), get("/work")];
+    await vi.waitFor(() => expect(waiting).toHaveLength(6));
+    await expect(get("/probe", "acme")).resolves.toMatchObject({ status: 200 });
+
+    finish();
+    expect((await Promise.all([...running, ...others])).map(({ status }) => status)).toEqual([200, 200, 200, 200, 200, 200]);
+  });
+
+  it("gives a tenant its places back one by one, as its requests end", async () => {
+    const { waiting } = service({ maxInFlight: 10, maxInFlightPerTenant: 2 });
+    const first = get("/work", "acme");
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    const second = get("/work", "acme");
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+
+    waiting.shift()?.();
+    await first;
+    const third = get("/work", "acme");
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    await expect(get("/work", "acme")).resolves.toMatchObject({ status: 429 });
+
+    waiting.splice(0).forEach((end) => end());
+    await expect(Promise.all([second, third])).resolves.toMatchObject([{ status: 200 }, { status: 200 }]);
+  });
+
+  it("leaves half of the places to the others unless told otherwise", async () => {
+    const { waiting, finish } = service({ maxInFlight: 3 });
+    const running = [get("/work", "acme"), get("/work", "acme")];
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+
+    await expect(get("/work", "acme")).resolves.toMatchObject({ status: 429 });
+    const other = get("/work", "globex");
+    await vi.waitFor(() => expect(waiting).toHaveLength(3));
+    // Now nobody has a place left: that is the service's 503, not the tenant's 429.
+    await expect(get("/work", "acme")).resolves.toMatchObject({ status: 503 });
+    finish();
+    await Promise.all([...running, other]);
   });
 
   it("still answers the probes, which take no place", async () => {

@@ -36,7 +36,7 @@ vi.mock("../src/logger.js", async (original) => {
 const PATIENT = { timeout: 15_000, interval: 10 };
 vi.setConfig({ testTimeout: 60_000 });
 
-const EVERY_SETTING = ["DATABASE_URL", "DATABASE_POOL_MAX", "DATABASE_STATEMENT_TIMEOUT_MS", "NATS_URL", "STREAM_MAX_AGE_DAYS", "MAX_REQUESTS_IN_FLIGHT", "SHUTDOWN_DELAY_MS"];
+const EVERY_SETTING = ["DATABASE_URL", "DATABASE_POOL_MAX", "DATABASE_STATEMENT_TIMEOUT_MS", "NATS_URL", "STREAM_MAX_AGE_DAYS", "MAX_REQUESTS_IN_FLIGHT", "MAX_REQUESTS_IN_FLIGHT_PER_TENANT", "SHUTDOWN_DELAY_MS"];
 const HOUR = 3_600_000;
 
 type Answer = (request: IncomingMessage, response: ServerResponse) => void;
@@ -167,7 +167,7 @@ describe("the running service while what it depends on fails", () => {
 
   it("answers 503 while the database is silent or gone, refuses what is over the limit at once, and never a probe", async () => {
     const [identity, { postgres, url }] = [await keyServer(), await database("silent")];
-    const { ask } = await start({ AUTH_JWKS_URL: identity.url, DATABASE_URL: url, MAX_REQUESTS_IN_FLIGHT: "2" });
+    const { ask } = await start({ AUTH_JWKS_URL: identity.url, DATABASE_URL: url, MAX_REQUESTS_IN_FLIGHT: "2", MAX_REQUESTS_IN_FLIGHT_PER_TENANT: "2" });
 
     // Two get a place and wait 3 s for a connection. The third, whichever that is, hears at once that it is one too many.
     let waiting = 3;
