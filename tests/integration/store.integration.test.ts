@@ -100,6 +100,9 @@ describe("recording an event", () => {
     expect(verifyChain(log)).toEqual(INTACT(3));
     // The second consumer's inbox row stays, so it will not try that id again.
     expect([await inboxRows("audit-payments", 11), await inboxRows("audit-tenants", 11)]).toEqual([1, 1]);
+    // Asked itself: the log refuses an id twice too, and would hide an inbox that lets every event through.
+    const again = store.tenantTransaction(id, ({ inbox }) => inbox.markProcessed("audit-payments", { id: eventId(11), type: "again" }, clock.now()));
+    await expect(again).resolves.toBe(false);
   });
 
   it("a purge takes the old inbox rows, more than one batch of them, and an event that comes again still adds no entry", async () => {

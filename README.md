@@ -190,10 +190,14 @@ docker compose up -d --build  # PostgreSQL, NATS and audit; compose.yaml explain
 helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/values-prod.yaml | kubeconform -strict
 ```
 
-Two things that no test runs are checked by their text. `tests/web/metrics-wiring.test.ts` reads the metrics lines of
-`src/main.ts`, which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port: the
-chart lints and renders without the scrape annotations, the port name or the NetworkPolicy rule, and nothing else
-would notice that Prometheus has stopped scraping.
+What [When something fails](#when-something-fails) promises is tested without Docker too: `tests/outages.test.ts` starts
+`src/main.ts` against small stand-ins for the identity provider, PostgreSQL and NATS (`tests/support`) that hang, go away
+and come back.
+
+Two things are checked by their text only. `tests/web/metrics-wiring.test.ts` reads the metrics lines of `src/main.ts`,
+which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port: the chart lints and
+renders without the scrape annotations, the port name or the NetworkPolicy rule, and nothing else would notice that
+Prometheus has stopped scraping.
 
 **Run it end to end**, with no cluster and no identity provider. Start PostgreSQL and NATS, build the service and start
 it with every setting given, as in production; the key set address is the script's:

@@ -2,8 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type pg from "pg";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tenantSchemaName } from "../../src/adapters/postgres/migrate.js";
+import { PostgresStore } from "../../src/adapters/postgres/postgres-store.js";
 import { useTenantSchema } from "../../src/adapters/postgres/tenant-scope.js";
 import { TenantNotReady } from "../../src/usecases/errors.js";
 import { TENANT_A } from "../support/harness.js";
@@ -41,6 +42,12 @@ describe("picking a tenant's schema", () => {
     const { db, statements } = recordingClient();
     await expect(useTenantSchema(db, value)).rejects.toThrow("UUID");
     expect(statements).toEqual([]);
+  });
+
+  it("costs no connection for an id that is none: the store refuses it before it asks the pool", async () => {
+    const connect = vi.fn(() => Promise.reject(new Error("a connection was taken")));
+    await expect(new PostgresStore({ connect } as unknown as pg.Pool).tenantTransaction("acme", () => Promise.resolve())).rejects.toThrow("UUID");
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it("throws TenantNotReady for a tenant without a schema and leaves the search path alone", async () => {

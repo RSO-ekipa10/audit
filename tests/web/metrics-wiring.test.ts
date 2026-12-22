@@ -3,8 +3,8 @@ import type { FastifyRequest } from "fastify";
 import { describe, expect, it } from "vitest";
 import { tenantOfRequest } from "../../src/web/auth.js";
 
-// src/main.ts opens ports and ends the process, so no test starts it. What only it decides about the metrics is read
-// from its text: where the tenant label comes from, whose pool is reported, the listener's port and its closing.
+// What only src/main.ts decides about the metrics is read from its text: where the tenant label comes from, whose pool
+// is reported, the listener's port and its closing. tests/outages.test.ts starts it, for what it does in an outage.
 
 const main = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8").replace(/\s+/g, " ");
 
@@ -40,12 +40,6 @@ describe("src/main.ts", () => {
     const listener = main.indexOf("startMetricsServer(metrics.registry, { port: config.metricsPort })");
     expect(listener).toBeGreaterThan(-1);
     expect(listener).toBeLessThan(main.indexOf("app.listen("));
-  });
-
-  it("starts the inbox purge with the streams' age, and ends it before the pool it works on", () => {
-    expect(main).toContain("new InboxPurge({ ...deps, keepMs: inboxKeepMs(config.streamMaxAgeDays) })");
-    expect(main).toContain("inboxPurge.start();");
-    expect(main).toMatch(/stopConsumers: async \(\) => \{ await consumer\?\.stop\(\); await inboxPurge\.stop\(\); \}, closeDatabase:/);
   });
 
   it("closes the listener in the shutdown, once the API server is closed", () => {
