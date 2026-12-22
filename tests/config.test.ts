@@ -33,6 +33,7 @@ describe("loadConfig", () => {
       databaseStatementTimeoutMs: 5000,
       load: { maxInFlight: 100, maxEventLoopDelayMs: 500 },
       natsUrl: production.NATS_URL,
+      streamMaxAgeDays: 30,
       auth: {
         jwksUrl: production.AUTH_JWKS_URL,
         issuer: production.AUTH_ISSUER,
@@ -85,6 +86,8 @@ describe("loadConfig", () => {
     expect(problemsOf({ ...production, DATABASE_POOL_MAX: "51" })).toEqual(["DATABASE_POOL_MAX must be an integer from 1 to 50"]);
     expect(problemsOf({ ...production, SHUTDOWN_DELAY_MS: String(MAX_SHUTDOWN_DELAY_MS + 1) })).toEqual([`SHUTDOWN_DELAY_MS must be an integer from 0 to ${MAX_SHUTDOWN_DELAY_MS}`]);
     expect(problemsOf({ ...production, PORT: "abc" })).toHaveLength(1);
+    expect(loadConfig({ ...production, STREAM_MAX_AGE_DAYS: "45" }).streamMaxAgeDays).toBe(45);
+    expect(problemsOf({ ...production, STREAM_MAX_AGE_DAYS: "366" })).toEqual(["STREAM_MAX_AGE_DAYS must be an integer from 1 to 365"]);
   });
 
   it("takes the limits of a statement and of the requests in progress, none of which may be 0: that would refuse everything", () => {

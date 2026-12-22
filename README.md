@@ -38,7 +38,7 @@ time), `recorded_at`, `correlation_id`, `causation_id`, `payload` (the data as r
 so the log holds no personal data that it could never erase), `prev_hash` and `hash`.
 
 - **Append-only.** A trigger refuses UPDATE, DELETE and TRUNCATE on `audit_entries`, and no code path changes or removes
-  an entry. Nothing is ever purged.
+  an entry. The log is never purged; only the ids of long-handled events are (see [Events](#events)).
 - **Hash chain.** `hash` is SHA-256 over the previous entry's hash (32 zero bytes before `seq` 1) and the canonical text
   of the entry's other fields (sorted keys, no whitespace, UTF-8), so a changed or removed entry breaks the chain at
   that entry. [`contracts/README.md`](contracts/README.md) has the exact rule, a worked example and a checker in Python.
@@ -61,6 +61,11 @@ without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 
 
 Several Pods may run: the advisory lock lines up a tenant's appends, and the inbox and the unique event id keep every
 event to one entry.
+
+The inbox forgets an event a day after its stream has: once an hour the rows older than `STREAM_MAX_AGE_DAYS` plus a day
+are deleted (`src/adapters/inbox-purge.ts`), in batches. Sooner would be wrong, since a durable consumer that has to be
+made again starts at the stream's first message. Even then no entry would be written twice: the log's own unique event
+id refuses it, for as long as the log exists.
 
 ## When something fails
 
@@ -96,6 +101,7 @@ only, the broker, and its own database.
 | `src/adapters/postgres/` | The migration runner, the store with its repositories, and `tenant-scope.ts`, the one function that picks a tenant's schema |
 | `src/adapters/memory/` | A store in memory that behaves like the PostgreSQL one, for `APP_ENV=local` and the unit tests |
 | `src/adapters/nats/`, `src/adapters/events/` | The durable consumers, and what becomes of a delivery: acknowledged, sent again after a wait, or terminated |
+| `src/adapters/inbox-purge.ts` | The hourly deletion of old inbox rows |
 | `src/adapters/metrics/` | The request metrics: the registry, the hook that counts every answer and the listener of `GET /metrics` |
 | `src/web/` | The Fastify application: the token check (`auth.ts`, `signing-keys.ts`), the limit at the door (`load-shedding.ts`), problem details, the probes and the two audit routes |
 | `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
@@ -116,6 +122,7 @@ only, the broker, and its own database.
 | `DATABASE_STATEMENT_TIMEOUT_MS` | The longest one statement may take, waits for a lock included; default 5000 (100 to 60000) |
 | `MAX_REQUESTS_IN_FLIGHT`, `MAX_EVENT_LOOP_DELAY_MS` | When requests are refused with `503 overloaded`: this many in progress, default 100 (1 to 10000), or a mean event-loop delay of the last second above this, default 500 (20 to 10000) |
 | `NATS_URL` | NATS server with JetStream (required) |
+| `STREAM_MAX_AGE_DAYS` | How long the streams keep a message, default 30 (1 to 365); the same in every service, since the inbox keeps the ids a day longer |
 | `AUTH_JWKS_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` | Where the token signing keys are, the issuer and the audience (`chance`); required; tokens are always verified |
 | `AUTH_ROLES_CLAIM`, `AUTH_TENANT_CLAIM` | Claim paths, default `realm_access.roles` (read for `platform-admin` only) and `organization` (exactly one organization; its group `/tenant-admin` or `/trader` in `organization.<alias>.groups` is the tenant role, token contract v2) |
 | `SHUTDOWN_DELAY_MS` | After SIGTERM, how long readiness answers 503 before the server closes; default 5000 (0 locally), at most 15000 |

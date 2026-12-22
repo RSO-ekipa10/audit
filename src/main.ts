@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { InboxPurge, inboxKeepMs } from "./adapters/inbox-purge.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
 import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js";
 import { NatsEventConsumer } from "./adapters/nats/nats-event-consumer.js";
@@ -74,6 +75,8 @@ async function main(): Promise<void> {
           streamHandlers(deps).map(({ stream, handler }) => ({ stream: stream.stream, durable: stream.consumer, filterSubject: stream.subjects, handler })),
         );
 
+  const inboxPurge = new InboxPurge({ ...deps, keepMs: inboxKeepMs(config.streamMaxAgeDays) });
+
   // True from the first SIGTERM on; the readiness probe reads it.
   let shuttingDown = false;
 
@@ -104,6 +107,7 @@ async function main(): Promise<void> {
 
   await app.listen({ host: "0.0.0.0", port: config.port });
   consumer?.start();
+  inboxPurge.start();
 
   // Graceful shutdown (SIGTERM from Kubernetes, SIGINT from a terminal); order and timing are in src/shutdown.ts.
   const shutdown = createShutdown(
@@ -119,6 +123,7 @@ async function main(): Promise<void> {
       // The message in hand is finished and acknowledged first; the rest stays on the broker for the next instance.
       stopConsumers: async () => {
         await consumer?.stop();
+        await inboxPurge.stop();
       },
       closeDatabase: async () => {
         await pool?.end();

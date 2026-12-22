@@ -9,7 +9,7 @@ export interface ShutdownSteps {
   drain(): void;
   /** Stops accepting requests and finishes the ones in flight. */
   closeServer(): Promise<void>;
-  /** Stops the event consumers; each finishes the message it holds and acks or naks it. */
+  /** Stops what works without a request: the consumers, each once it has acked or naked its message, and the inbox purge. */
   stopConsumers(): Promise<void>;
   /** Ends the database pool, if there is one. */
   closeDatabase(): Promise<void>;
@@ -30,7 +30,8 @@ export interface ShutdownOptions {
  * once and the service keeps working for `delayMs`, because the load balancer needs a moment to stop sending requests
  * (without it, requests that arrive while the server closes fail with 502). Then the steps, one after the other: stop
  * accepting requests, finish the ones in flight, stop the consumers, close the pool. A timer started with the drain
- * exits with 1 when all of it takes longer than `delayMs` plus `timeoutMs`, and it never keeps the process alive. A failing step exits with 1 as well and the steps after it do not run. A second signal changes nothing.
+ * exits with 1 when all of it takes longer than `delayMs` plus `timeoutMs`, and it never keeps the process alive. A
+ * failing step exits with 1 as well and the steps after it do not run. A second signal changes nothing.
  *
  * The dependencies come in as arguments, so the order and the timing can be tested with fake timers.
  */

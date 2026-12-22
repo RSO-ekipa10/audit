@@ -102,6 +102,23 @@ describe("recording an event", () => {
     expect([await inboxRows("audit-payments", 11), await inboxRows("audit-tenants", 11)]).toEqual([1, 1]);
   });
 
+  it("a purge takes the old inbox rows, more than one batch of them, and an event that comes again still adds no entry", async () => {
+    const id = tenant(20);
+    await consumer("audit-tenants")(created(id, 90));
+    await consumer("audit-markets")(eventOf(id, 91));
+    const old = new Date(clock.now().getTime() - 60_000);
+    await pool.query("INSERT INTO shared.inbox (consumer, event_id, event_type, processed_at) SELECT 'audit-old', 'old-' || n, 't', $1 FROM generate_series(1, 12000) AS n", [old]);
+
+    // Up to the rows of now, which stay.
+    await expect(store.purgeInbox(clock.now())).resolves.toBe(12_000);
+    expect(await inboxRows("audit-markets", 91)).toBe(1);
+
+    await pool.query("UPDATE shared.inbox SET processed_at = $1 WHERE event_id = $2", [old, eventId(91)]);
+    await expect(store.purgeInbox(clock.now())).resolves.toBe(1);
+    await consumer("audit-markets")(eventOf(id, 91));
+    expect((await logOf(id)).map((entry) => entry.eventId)).toEqual([eventId(90), eventId(91)]);
+  });
+
   it("thirty events from three consumers at once get 2 to 31 with no gap and no fork", async () => {
     const id = tenant(5);
     const consumers = ["audit-payments", "audit-markets", "audit-trading"].map((name) => consumer(name));

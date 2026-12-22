@@ -38,6 +38,9 @@ env:
   APP_ENV: production
   LOG_LEVEL: info
   NATS_URL: nats://nats:4222
+  # Max age of the streams audit reads, which their publishers set to the same value; the ids of handled events are kept a
+  # day longer. Never lower than the publishers'.
+  STREAM_MAX_AGE_DAYS: "30"
   AUTH_JWKS_URL: http://identity:8080/realms/chance/protocol/openid-connect/certs
   AUTH_ISSUER: http://localhost:8081/realms/chance
   AUTH_AUDIENCE: chance

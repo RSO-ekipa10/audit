@@ -1,7 +1,7 @@
 import pg from "pg";
 import type { Logger, Store, TenantRepositories, TenantTransactionOptions } from "../../usecases/ports.js";
 import { provisionTenantSchema, tenantSchemaName } from "./migrate.js";
-import { entryRepository, inboxRepository } from "./postgres-repositories.js";
+import { entryRepository, inboxRepository, purgeInbox } from "./postgres-repositories.js";
 import { useTenantSchema } from "./tenant-scope.js";
 import { inTransaction, withClient } from "./with-client.js";
 
@@ -32,6 +32,10 @@ export class PostgresStore implements Store {
         return work({ inbox: inboxRepository(client), entries: entryRepository(client, tenantId) });
       }),
     );
+  }
+
+  purgeInbox(olderThan: Date): Promise<number> {
+    return purgeInbox(this.pool, olderThan);
   }
 }
 

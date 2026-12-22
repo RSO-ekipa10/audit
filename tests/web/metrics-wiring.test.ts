@@ -42,6 +42,12 @@ describe("src/main.ts", () => {
     expect(listener).toBeLessThan(main.indexOf("app.listen("));
   });
 
+  it("starts the inbox purge with the streams' age, and ends it before the pool it works on", () => {
+    expect(main).toContain("new InboxPurge({ ...deps, keepMs: inboxKeepMs(config.streamMaxAgeDays) })");
+    expect(main).toContain("inboxPurge.start();");
+    expect(main).toMatch(/stopConsumers: async \(\) => \{ await consumer\?\.stop\(\); await inboxPurge\.stop\(\); \}, closeDatabase:/);
+  });
+
   it("closes the listener in the shutdown, once the API server is closed", () => {
     expect(main).toContain("closeServer: async () => { await app.close(); await metricsServer.close(); },");
   });

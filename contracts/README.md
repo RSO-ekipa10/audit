@@ -46,7 +46,8 @@ a delay and comes back after `TenantCreated` is done.
 The inbox knows an event by the consumer and the event id, so publishers must keep ids unique across tenants, as the
 UUIDv7 every service gives each event does: one id sent for two tenants on one stream would look like a redelivery, and
 the second event would be lost. An id another stream's consumer recorded already is logged and skipped, not recorded
-twice.
+twice. The inbox keeps an id a day longer than the streams keep a message (`STREAM_MAX_AGE_DAYS`, 30 days); the entry
+keeps it for good, so the same id is refused later too.
 
 ## Append-only
 
