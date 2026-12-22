@@ -96,6 +96,9 @@ export function createCore() {
   };
 }
 
+/** For the tests of anything else: on a busy machine the test itself makes the event loop lag. */
+export const NEVER_BUSY = { maxEventLoopDelayMs: Number.POSITIVE_INFINITY };
+
 /**
  * The web application over the in-memory store, with real JWT verification against a local key. With `probes`, routes
  * that exist only in tests exercise the guards and the error mapping apart from what the audit routes do with them.
@@ -125,7 +128,7 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
     health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining },
     useCases,
     metrics: options.metrics,
-    load: options.load,
+    load: { ...NEVER_BUSY, ...options.load },
     isUnavailable: options.isUnavailable,
   });
   if (options.probes) {

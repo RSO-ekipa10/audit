@@ -15,6 +15,14 @@ export function createLogger(level: string, destination?: DestinationStream): Lo
         paths: ["req.headers.authorization", "req.headers.cookie", "headers.authorization", "authorization", "*.authorization"],
         censor: "[redacted]",
       },
+      serializers: {
+        // The pool hangs the whole client on the error of an idle connection: pages of internals and its cancel key.
+        err: (error: unknown) => {
+          const serialized = pino.stdSerializers.err(error as Error);
+          if (error instanceof Error) delete serialized["client"];
+          return serialized;
+        },
+      },
     },
     destination,
   );

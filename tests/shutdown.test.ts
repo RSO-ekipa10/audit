@@ -1,5 +1,6 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SHUTDOWN_TIMEOUT_MS, createShutdown } from "../src/shutdown.js";
+import { SHUTDOWN_TIMEOUT_MS, createShutdown, registerShutdownSignals } from "../src/shutdown.js";
 import type { ShutdownSteps } from "../src/shutdown.js";
 import { RecordingLogger } from "./support/harness.js";
 
@@ -84,5 +85,22 @@ describe("createShutdown", () => {
     void shutdown("SIGTERM");
     await vi.advanceTimersByTimeAsync(100);
     expect(exits).toEqual([1]);
+  });
+});
+
+describe("registerShutdownSignals", () => {
+  it("runs one shutdown, and still listens to a second signal, which would end the process in the middle of it", async () => {
+    const signals = new EventEmitter();
+    const { shutdown, calls, exits } = setup({ delayMs: 5000 });
+    registerShutdownSignals(signals, shutdown);
+
+    // emit is false when nobody listens: Node then does what it does without a handler and ends the process.
+    expect(signals.emit("SIGTERM")).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([signals.emit("SIGTERM"), signals.emit("SIGINT")]).toEqual([true, true]);
+    await vi.advanceTimersByTimeAsync(4000);
+
+    expect(calls).toEqual(["drain", "closeServer", "stopConsumers", "closeDatabase"]);
+    expect(exits).toEqual([0]);
   });
 });

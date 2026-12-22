@@ -97,8 +97,8 @@ describe("provisionTenantSchema", () => {
       `INSERT INTO "${SCHEMA_A}".schema_migrations`,
       "INSERT INTO shared.tenant_registry",
     ]);
-    // The driver waits for the lock a little longer than the server lets it.
-    expect(statements[1]?.limitMs).toBe(31_000);
+    // The driver waits a little longer than the server lets each of them take, the files as well as the lock.
+    expect(new Set(statements.slice(1).map(({ limitMs }) => limitMs))).toEqual(new Set([31_000]));
     // Inside the caller's transaction: no BEGIN or COMMIT of its own.
     expect(statements.some(({ sql }) => /^(BEGIN|COMMIT)/.test(sql))).toBe(false);
     expect(statements.at(-1)?.values).toEqual([TENANT_A, SCHEMA_A, NOW]);

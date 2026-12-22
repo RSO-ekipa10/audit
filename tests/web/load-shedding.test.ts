@@ -1,5 +1,7 @@
+import { once } from "node:events";
 import { request as httpRequest } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +74,87 @@ describe("load shedding", () => {
       finish();
       expect((await next).status).toBe(200);
     });
+  });
+
+  it("gives no place to a request whose body never comes, whether it stays or hangs up", async () => {
+    const { waiting, finish } = service({ maxInFlight: 1 });
+    app.post("/body", () => ({ ok: true }));
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const { port } = app.server.address() as AddressInfo;
+    const half = "content-type: application/json\r\ncontent-length: 10\r\n\r\n{";
+    const sockets = ["POST /body", "POST /missing", "POST /work"].map((line) => connect(port, "127.0.0.1").on("error", () => undefined).setNoDelay(true).once("connect", function (this: Socket) {
+      this.write(`${line} HTTP/1.1\r\nhost: test\r\n${half}`);
+    }));
+    const connections = () => new Promise<number>((resolve) => app.server.getConnections((_error, count) => resolve(count)));
+    await vi.waitFor(async () => expect(await connections()).toBe(3));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const served = async (meanwhile: () => Promise<void> = () => Promise.resolve()) => {
+      const answer = get("/work");
+      await vi.waitFor(() => expect(waiting).toHaveLength(1));
+      await meanwhile();
+      finish();
+      expect((await answer).status).toBe(200);
+    };
+    await served(async () => {
+      // At the door, without waiting for the body.
+      const refused = connect(port, "127.0.0.1").on("error", () => undefined);
+      refused.write(`POST /body HTTP/1.1\r\nhost: test\r\n${half}`);
+      const [answer] = (await once(refused, "data")) as [Buffer];
+      expect(answer.toString()).toMatch(/^HTTP\/1\.1 503 /);
+      refused.destroy();
+    });
+    sockets.forEach((socket) => socket.destroy());
+    await vi.waitFor(async () => expect(await connections()).toBe(0));
+    await served();
+  });
+
+  it("gives no place to a client that hung up before its request got that far", async () => {
+    const { waiting, finish } = service({ maxInFlight: 1 });
+    let arrived = false;
+    let gone = false;
+    let goOn: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (goOn = resolve));
+    app.addHook("preParsing", async (_request, reply) => {
+      if (arrived) return;
+      arrived = true;
+      reply.raw.once("close", () => (gone = true));
+      await held;
+    });
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const { port } = app.server.address() as AddressInfo;
+    const client = httpRequest({ host: "127.0.0.1", port, path: "/work" }).on("error", () => undefined);
+    client.end();
+    await vi.waitFor(() => expect(arrived).toBe(true));
+    client.destroy();
+    await vi.waitFor(() => expect(gone).toBe(true));
+    goOn();
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    finish();
+
+    const next = get("/work");
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    finish();
+    expect((await next).status).toBe(200);
+  });
+
+  it("asks again once the body is there: of those the door let in together, only as many as there are places go on", async () => {
+    const { waiting, finish } = service({ maxInFlight: 1 });
+    let arrived = 0;
+    let bodies: () => void = () => undefined;
+    const allAtOnce = new Promise<void>((resolve) => (bodies = resolve));
+    app.addHook("preParsing", async () => {
+      arrived += 1;
+      await allAtOnce;
+    });
+    const answers = [get("/work"), get("/work"), get("/work")];
+    await vi.waitFor(() => expect(arrived).toBe(3));
+
+    bodies();
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    await new Promise((resolve) => setImmediate(resolve));
+    finish();
+    expect((await Promise.all(answers)).map(({ status }) => status).sort()).toEqual([200, 503, 503]);
   });
 
   it("refuses while the event loop lags, except the probes", async () => {

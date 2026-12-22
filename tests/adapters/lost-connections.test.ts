@@ -13,6 +13,8 @@ import { EVENT_TIME, RecordingLogger, TENANT_A } from "../support/harness.js";
 class Client extends EventEmitter {
   readonly statements: string[] = [];
   readonly release = vi.fn<(error?: Error) => void>();
+  /** Statements the server turns down, on a connection that is fine otherwise. */
+  refuse: RegExp | null = null;
   private isLost = false;
 
   constructor(private readonly loseAfter?: RegExp) {
@@ -23,6 +25,7 @@ class Client extends EventEmitter {
     const statement = typeof asked === "string" ? asked : asked.text;
     if (this.isLost) return Promise.reject(new Error("Client has encountered a connection error and is not queryable"));
     this.statements.push(statement);
+    if (this.refuse?.test(statement)) return Promise.reject(new Error(`refused: ${statement}`));
     if (this.loseAfter?.test(statement)) this.lose();
     // One row for the registry: the tenant has a schema.
     return Promise.resolve({ rows: statement.includes("tenant_registry WHERE") ? [{}] : [], rowCount: 0 });
@@ -74,5 +77,29 @@ describe("a connection that ends in the middle of the work", () => {
     expect(databaseUnavailable(failure)).toBe(true);
     expect(client.statements).not.toContain("ROLLBACK");
     expect(client.release.mock.calls).toEqual([[silence]]);
+  });
+
+  it("closes a client whose rollback failed, and reports what went wrong before it", async () => {
+    const client = new Client();
+    client.refuse = /ROLLBACK/;
+    const refusal = new Error("append failed");
+
+    expect(await failureOf(new PostgresStore(poolOf(client)).tenantTransaction(TENANT_A, () => Promise.reject(refusal)))).toBe(refusal);
+    expect(client.release.mock.calls).toEqual([[expect.any(Error)]]);
+  });
+
+  it("rolls back after any other failure and keeps the client", async () => {
+    const client = new Client();
+    await failureOf(new PostgresStore(poolOf(client)).tenantTransaction(TENANT_A, () => Promise.reject(new Error("canceling statement due to statement timeout"))));
+
+    expect(client.statements.at(-1)).toBe("ROLLBACK");
+    expect(client.release.mock.calls).toEqual([[undefined]]);
+  });
+
+  it("reports what ended the migrations, not that the lock could not be given back after it", async () => {
+    const client = new Client();
+    client.refuse = /CREATE SCHEMA|pg_advisory_unlock/;
+
+    expect(await failureOf(runMigrations(poolOf(client), new RecordingLogger()))).toMatchObject({ message: expect.stringContaining("refused: CREATE SCHEMA") });
   });
 });

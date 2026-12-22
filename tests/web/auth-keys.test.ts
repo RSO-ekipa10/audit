@@ -9,7 +9,7 @@ import { createLogger } from "../../src/logger.js";
 import { buildApp } from "../../src/web/app.js";
 import { authenticate, requireAuth } from "../../src/web/auth.js";
 import { signingKeys } from "../../src/web/signing-keys.js";
-import { createCore, createHarness } from "../support/harness.js";
+import { NEVER_BUSY, createCore, createHarness } from "../support/harness.js";
 import { AUDIENCE, ISSUER, createTestKeys } from "../support/tokens.js";
 
 // Signing keys that cannot be fetched are the identity provider's outage, not a wrong token: 503 with Retry-After,
@@ -128,6 +128,7 @@ describe("the resolver of production (signingKeys against a local key server)", 
       auth,
       health: { ping: () => Promise.resolve(), isDraining: () => false },
       useCases: createCore().useCases,
+      load: NEVER_BUSY,
     });
     app.get("/_probe/whoami", { onRequest: authenticate(auth) }, (request) => ({ userId: requireAuth(request).userId }));
     await app.ready();
@@ -137,7 +138,8 @@ describe("the resolver of production (signingKeys against a local key server)", 
   async function call(options: { handler: Handler; token?: (keys: Awaited<typeof keysPromise>) => Promise<string>; jwksUrl?: string; timeoutMs?: number }) {
     const keys = await keysPromise;
     handler = options.handler;
-    const app = await appOver(signingKeys(new URL(options.jwksUrl ?? url), { timeoutMs: options.timeoutMs ?? 1000 }));
+    // Seconds, where the timeout is not what the test is about: a busy machine is slow, too.
+    const app = await appOver(signingKeys(new URL(options.jwksUrl ?? url), { timeoutMs: options.timeoutMs ?? 4000 }));
     try {
       const token = await (options.token ?? ((k) => k.sign({ sub: "remote-user" })))(keys);
       const response = await app.inject({ method: "GET", url: "/_probe/whoami", headers: { authorization: `Bearer ${token}` } });

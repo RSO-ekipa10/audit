@@ -130,8 +130,8 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, directories: 
         if (applied.length > 0) report.tenants[schema] = applied;
       }
     } finally {
-      // The pool gets the connection back without the lock.
-      await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
+      // Without a connection there is no lock either, and the error that ended the migrations is the one to report.
+      await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]).catch(() => undefined);
     }
     return report;
   });
@@ -142,17 +142,28 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, directories: 
 const PROVISION_STATEMENT_TIMEOUT_MS = 30_000;
 
 /**
+ * The same connection with another limit of pg's own for each statement: that one is the pool's, whatever the session
+ * says. pg's types do not know that a query may bring its own.
+ */
+function withQueryTimeout(db: Db, limitMs: number): Db {
+  const query = (text: string, values: unknown[] = []) => {
+    const limited = { text, values, query_timeout: limitMs };
+    return db.query(limited);
+  };
+  return { query: query as Db["query"] };
+}
+
+/**
  * Gives the tenant a schema with every tenant file applied, and registers it; harmless to repeat. It runs inside the
  * caller's open transaction (the TenantCreated inbox records the event in the same one), so the lock ends with that
- * transaction and a rollback leaves no schema behind. The longer statement timeout holds to the end of it as well.
+ * transaction and a rollback leaves no schema behind. The server's longer limit holds to the end of it as well.
  */
-export async function provisionTenantSchema(db: Db, tenantId: string, now: Date, logger: Logger, directories: MigrationDirectories = MIGRATIONS_DIRS): Promise<string[]> {
+export async function provisionTenantSchema(connection: Db, tenantId: string, now: Date, logger: Logger, directories: MigrationDirectories = MIGRATIONS_DIRS): Promise<string[]> {
   const schema = tenantSchemaName(tenantId);
   const files = await readMigrationFiles(directories.tenant);
-  await db.query(`SET LOCAL statement_timeout = ${PROVISION_STATEMENT_TIMEOUT_MS}`);
-  // pg's own limit is the pool's, whatever the session says; its types do not know that a query may have another.
-  const lock = { text: "SELECT pg_advisory_xact_lock($1)", values: [MIGRATION_LOCK_KEY], query_timeout: PROVISION_STATEMENT_TIMEOUT_MS + 1000 };
-  await db.query(lock);
+  await connection.query(`SET LOCAL statement_timeout = ${PROVISION_STATEMENT_TIMEOUT_MS}`);
+  const db = withQueryTimeout(connection, PROVISION_STATEMENT_TIMEOUT_MS + 1000);
+  await db.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_LOCK_KEY]);
   const applied = await applyPending(db, { schema, tenant: true, ownTransactions: false }, files, logger);
   await db.query("INSERT INTO shared.tenant_registry (tenant_id, schema_name, created_at) VALUES ($1, $2, $3) ON CONFLICT (tenant_id) DO NOTHING", [
     tenantId.toLowerCase(),

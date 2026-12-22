@@ -246,8 +246,8 @@ components:
             $ref: '#/components/schemas/Problem'
     ServiceUnavailable:
       description: |
-        Ask again after `Retry-After` seconds. The code says why: `identity_provider_unavailable` (the identity
-        provider's signing keys cannot be fetched, so the token cannot be checked; it need not be wrong),
+        Ask again after `Retry-After` seconds. The code says why: `identity_provider_unavailable` (the token's signing
+        key is not at hand and the identity provider's keys cannot be fetched; the token need not be wrong),
         `tenant_not_ready` (the tenant has no log yet, its TenantCreated is still on the way), `database_unavailable`
         (the service's database is out of reach, or too busy to answer in time), `overloaded` (the service has too many
         requests in progress; this one was refused before its token was looked at) or, for `GET /v1/audit/verify` only,

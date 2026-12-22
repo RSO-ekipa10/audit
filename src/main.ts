@@ -9,7 +9,7 @@ import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
-import { createShutdown } from "./shutdown.js";
+import { createShutdown, registerShutdownSignals } from "./shutdown.js";
 import { createUseCases } from "./usecases/application.js";
 import type { Logger, Store } from "./usecases/ports.js";
 import { streamHandlers } from "./usecases/record-event.js";
@@ -137,8 +137,7 @@ async function main(): Promise<void> {
     },
     { logger, delayMs: config.shutdownDelayMs, exit: (code) => process.exit(code) },
   );
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  process.once("SIGINT", () => void shutdown("SIGINT"));
+  registerShutdownSignals(process, shutdown);
 }
 
 main().catch((error: unknown) => {

@@ -73,10 +73,10 @@ audit calls no other service, so what can fail under it is the identity provider
 only, the broker, and its own database.
 
 - **Identity provider.** The keys are fetched with the first token, again after 10 minutes and for a key id the set
-  lacks, 3 s at most each time. When that fails, the last keys stand in for up to an hour after they were fetched, with
-  one new attempt every 10 s (`src/web/signing-keys.ts`): a restart of the identity provider then turns down no token it
-  has signed. Without keys to fall back on the answer is `503 identity_provider_unavailable` with `Retry-After: 5` and
-  not a 401, since the token may well be fine.
+  lacks, 3 s at most each time (`src/web/signing-keys.ts`). Keys at hand answer at once, also while they are fetched
+  again, and when that fails they stand in for up to an hour after they were fetched, with one new attempt every 10 s. So
+  an outage shows only after that hour, on a Pod that never had the keys, or for a token with a new key id. The answer
+  is then `503 identity_provider_unavailable` with `Retry-After: 5` and not a 401, since the token may well be fine.
 - **Broker.** The log stays readable. The consumers try again after 2, 4 ... 30 s, and the broker keeps their position,
   so the events published meanwhile are recorded once it is back.
 - **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s
@@ -84,13 +84,15 @@ only, the broker, and its own database.
 - **Database.** A request fails with `503 database_unavailable` and `Retry-After: 5` when there is no connection within
   3 s (the database is down, starting or its pool is full) or a statement takes longer than
   `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement; when it says nothing at all (it hangs, or the network
-  is gone), the service gives up a second later and closes the connection. A transaction nobody goes on with ends too,
-  so nothing keeps a connection from the others. Two things may take longer: the migrations at start have a connection
-  of their own without limits, and a new tenant's schema gets 30 s, as it may have to wait for another Pod's
-  migrations. A verification needs no exception, since each of its statements reads 500 entries.
+  is gone), the service gives up a second later and closes the connection. PostgreSQL also ends a transaction nobody goes
+  on with, after twice that time and at least 10 s, so nothing keeps a connection from the others. Two things may take
+  longer: the migrations at start have a connection of their own without limits, and each statement that makes a new
+  tenant's schema gets 30 s, as it may have to wait for another Pod's migrations. A verification needs no exception,
+  since each of its statements reads 500 entries.
 - **Too much at once.** With `MAX_REQUESTS_IN_FLIGHT` requests in progress, or an event loop that lags more than
   `MAX_EVENT_LOOP_DELAY_MS`, a request is refused at once with `503 overloaded` and `Retry-After: 2`, before its token is
-  checked (`src/web/load-shedding.ts`). The probes are never refused: a Pod restarted for being busy only gets busier.
+  checked (`src/web/load-shedding.ts`). One that is still sending its body does not count, so nobody can hold a place
+  without asking for something. The probes are never refused: a Pod restarted for being busy only gets busier.
   The limit of verifications (see [API](#api)) keeps the most expensive request from using up the rest.
 
 ## Layout

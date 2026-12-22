@@ -6,9 +6,9 @@ export interface SigningKeySettings {
   timeoutMs?: number;
   /** How long after its fetch a key set may still be used when it cannot be fetched again. Default an hour. */
   keepMs?: number;
-  /** The pause after a failed fetch while a key set is at hand, so an outage costs one timeout and not one per request. Default 10 s. */
+  /** The pause after a failed fetch while a key set is at hand. Default 10 s. */
   pauseMs?: number;
-  /** Told of every failed fetch the last key set stood in for. */
+  /** Told once of every failed fetch the last key set stands in for. */
   onStale?: (error: unknown) => void;
   fetch?: typeof fetch;
 }
@@ -25,8 +25,9 @@ export function failedToGetKeys(error: unknown): boolean {
 
 /**
  * The identity provider's signing keys, fetched on first use and again after 10 minutes or for a key id the set lacks
- * (jose). When that fails, the last set stands in: a short outage or restart of the identity provider then rejects no
- * token it has signed. A key id the last set lacks stays the outage's fault, not the token's.
+ * (jose). A set at hand answers at once, also while it is fetched again or cannot be: a short outage, a restart or a
+ * provider that hangs then neither rejects nor delays a token it has signed. Only a token whose key id the set lacks
+ * waits for the fetch, and when that fails it is the outage's fault, not the token's.
  */
 export function signingKeys(url: URL, settings: SigningKeySettings = {}): JWTVerifyGetKey {
   const { timeoutMs = 3000, keepMs = 3_600_000, pauseMs = 10_000, onStale } = settings;
@@ -43,26 +44,35 @@ export function signingKeys(url: URL, settings: SigningKeySettings = {}): JWTVer
     if (last?.uat !== uat) last = { uat, get: createLocalJWKSet(jwks) };
     return last.get;
   };
+  const pausing = (): boolean => failure !== null && Date.now() - failure.at < pauseMs;
+  const failed = (error: unknown): void => {
+    // Everyone who waited for the same fetch gets the same error.
+    if (failure?.error === error) return;
+    failure = { at: Date.now(), error };
+    if (lastSet() !== null) onStale?.(error);
+  };
+  const succeeded = (): void => {
+    failure = null;
+  };
 
   return async (header, token) => {
     const known = lastSet();
-    if (failure === null || known === null || Date.now() - failure.at >= pauseMs) {
+    if (known !== null) {
+      if (!remote.fresh && !remote.reloading && !pausing()) void remote.reload().then(succeeded, failed);
       try {
-        const key = await remote(header, token);
-        failure = null;
-        return key;
+        return await known(header, token);
       } catch (error) {
-        if (!failedToGetKeys(error)) throw error;
-        failure = { at: Date.now(), error };
-        if (known === null) throw error;
-        onStale?.(error);
+        if (!(error instanceof errors.JWKSNoMatchingKey)) throw error;
+        if (failure !== null && pausing()) throw failure.error;
       }
     }
-    const { error: cause } = failure;
     try {
-      return await known(header, token);
+      const key = await remote(header, token);
+      succeeded();
+      return key;
     } catch (error) {
-      throw error instanceof errors.JWKSNoMatchingKey ? cause : error;
+      if (failedToGetKeys(error)) failed(error);
+      throw error;
     }
   };
 }
