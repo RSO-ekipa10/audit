@@ -19,7 +19,8 @@ class Client extends EventEmitter {
     super();
   }
 
-  query(statement: string): Promise<{ rows: unknown[]; rowCount: number }> {
+  query(asked: string | { text: string }): Promise<{ rows: unknown[]; rowCount: number }> {
+    const statement = typeof asked === "string" ? asked : asked.text;
     if (this.isLost) return Promise.reject(new Error("Client has encountered a connection error and is not queryable"));
     this.statements.push(statement);
     if (this.loseAfter?.test(statement)) this.lose();
@@ -62,5 +63,16 @@ describe("a connection that ends in the middle of the work", () => {
     expect(client.statements.at(-1)).toBe("COMMIT");
     expect(client.release.mock.calls).toEqual([[undefined]]);
     expect(client.listenerCount("error")).toBe(0);
+  });
+
+  it("closes a client whose server went silent, without a rollback that would only wait as long again", async () => {
+    const client = new Client();
+    const silence = new Error("Query read timeout");
+    const failure = await failureOf(new PostgresStore(poolOf(client)).tenantTransaction(TENANT_A, () => Promise.reject(silence)));
+
+    expect(failure).toBe(silence);
+    expect(databaseUnavailable(failure)).toBe(true);
+    expect(client.statements).not.toContain("ROLLBACK");
+    expect(client.release.mock.calls).toEqual([[silence]]);
   });
 });

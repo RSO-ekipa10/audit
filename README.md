@@ -83,10 +83,11 @@ only, the broker, and its own database.
   for as long as it takes. No event is given up, and nobody waits for one: the publishers never call audit.
 - **Database.** A request fails with `503 database_unavailable` and `Retry-After: 5` when there is no connection within
   3 s (the database is down, starting or its pool is full) or a statement takes longer than
-  `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement, and a transaction nobody goes on with for twice as
-  long, so neither keeps a connection from the others. Two things may take longer: the migrations at start have no
-  limit, and a new tenant's schema gets 30 s a statement, as it may have to wait for another Pod's migrations. A
-  verification needs no exception, since each of its statements reads 500 entries.
+  `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement; when it says nothing at all (it hangs, or the network
+  is gone), the service gives up a second later and closes the connection. A transaction nobody goes on with ends too,
+  so nothing keeps a connection from the others. Two things may take longer: the migrations at start have a connection
+  of their own without limits, and a new tenant's schema gets 30 s, as it may have to wait for another Pod's
+  migrations. A verification needs no exception, since each of its statements reads 500 entries.
 - **Too much at once.** With `MAX_REQUESTS_IN_FLIGHT` requests in progress, or an event loop that lags more than
   `MAX_EVENT_LOOP_DELAY_MS`, a request is refused at once with `503 overloaded` and `Retry-After: 2`, before its token is
   checked (`src/web/load-shedding.ts`). The probes are never refused: a Pod restarted for being busy only gets busier.

@@ -123,8 +123,6 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, directories: 
   return withClient(pool, async (client) => {
     const report: MigrationReport = { shared: [], tenants: {} };
     try {
-      // The pool's statement timeout is for requests: a migration, or the wait for another instance's, may take longer.
-      await client.query("SET statement_timeout = 0");
       await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
       report.shared = await applyPending(client, { schema: "shared", tenant: false, ownTransactions: true }, sharedFiles, logger);
       for (const schema of await listTenantSchemas(client)) {
@@ -132,9 +130,8 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, directories: 
         if (applied.length > 0) report.tenants[schema] = applied;
       }
     } finally {
-      // The pool gets the connection back without the lock and with its own timeout.
+      // The pool gets the connection back without the lock.
       await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
-      await client.query("RESET statement_timeout");
     }
     return report;
   });
@@ -153,7 +150,9 @@ export async function provisionTenantSchema(db: Db, tenantId: string, now: Date,
   const schema = tenantSchemaName(tenantId);
   const files = await readMigrationFiles(directories.tenant);
   await db.query(`SET LOCAL statement_timeout = ${PROVISION_STATEMENT_TIMEOUT_MS}`);
-  await db.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_LOCK_KEY]);
+  // pg's own limit is the pool's, whatever the session says; its types do not know that a query may have another.
+  const lock = { text: "SELECT pg_advisory_xact_lock($1)", values: [MIGRATION_LOCK_KEY], query_timeout: PROVISION_STATEMENT_TIMEOUT_MS + 1000 };
+  await db.query(lock);
   const applied = await applyPending(db, { schema, tenant: true, ownTransactions: false }, files, logger);
   await db.query("INSERT INTO shared.tenant_registry (tenant_id, schema_name, created_at) VALUES ($1, $2, $3) ON CONFLICT (tenant_id) DO NOTHING", [
     tenantId.toLowerCase(),

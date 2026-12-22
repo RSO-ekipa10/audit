@@ -1,10 +1,11 @@
 import type pg from "pg";
+import { connectionSilent } from "./unavailable.js";
 
 /**
  * Runs `work` on a client of its own, for whatever needs several statements on one connection. The pool listens only to
  * its idle clients: without a listener here, a connection that ends in the middle of the work (a restart, the limit on
  * idle transactions) would end the process. With one, the statement at hand or the next one fails, and the pool closes
- * the client instead of handing it out again.
+ * the client instead of handing it out again. So it does with one whose server went silent.
  */
 export async function withClient<T>(pool: Pick<pg.Pool, "connect">, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
@@ -15,6 +16,9 @@ export async function withClient<T>(pool: Pick<pg.Pool, "connect">, work: (clien
   client.on("error", onError);
   try {
     return await work(client);
+  } catch (error) {
+    if (connectionSilent(error)) lost ??= error;
+    throw error;
   } finally {
     client.off("error", onError);
     client.release(lost);
@@ -29,8 +33,9 @@ export async function inTransaction<T>(client: Pick<pg.PoolClient, "query">, wor
     await client.query("COMMIT");
     return result;
   } catch (error) {
+    // A silent server would let the rollback wait as well; closing the connection rolls back too.
     // A failed rollback must not hide why the transaction failed.
-    await client.query("ROLLBACK").catch(() => undefined);
+    if (!connectionSilent(error)) await client.query("ROLLBACK").catch(() => undefined);
     throw error;
   }
 }

@@ -1,7 +1,7 @@
 import { createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { describe, expect, it } from "vitest";
-import { createPool } from "../../src/adapters/postgres/postgres-store.js";
+import { createMigrationPool, createPool } from "../../src/adapters/postgres/postgres-store.js";
 import { databaseUnavailable } from "../../src/adapters/postgres/unavailable.js";
 
 const failing = (message: string, code?: unknown) => Object.assign(new Error(message), code === undefined ? {} : { code });
@@ -9,6 +9,8 @@ const failing = (message: string, code?: unknown) => Object.assign(new Error(mes
 describe("databaseUnavailable", () => {
   it.each([
     ["a statement over its timeout", failing("canceling statement due to statement timeout", "57014")],
+    ["a transaction that was idle too long", failing("terminating connection due to idle-in-transaction timeout", "25P03")],
+    ["a server that says nothing at all", failing("Query read timeout")],
     ["a server that shuts down", failing("terminating connection due to administrator command", "57P01")],
     ["a server that starts", failing("the database system is starting up", "57P03")],
     ["a server without a free connection", failing("sorry, too many clients already", "53300")],
@@ -48,8 +50,16 @@ describe("databaseUnavailable", () => {
     expect(databaseUnavailable(refused), String(refused)).toBe(true);
   });
 
-  it("gives the pool a limit for statements and twice that for an idle transaction", () => {
-    expect(createPool("postgres://user@db/tenants", 3).options).toMatchObject({ max: 3, statement_timeout: 5000, idle_in_transaction_session_timeout: 10_000 });
-    expect(createPool("postgres://user@db/tenants", 3, 800).options).toMatchObject({ statement_timeout: 800, idle_in_transaction_session_timeout: 1600 });
+  it("gives the pool a limit for statements, pg a second more, and an idle transaction at least 10 s", () => {
+    expect(createPool("postgres://user@db/tenants", 3).options).toMatchObject({ max: 3, statement_timeout: 5000, query_timeout: 6000, idle_in_transaction_session_timeout: 10_000 });
+    expect(createPool("postgres://user@db/tenants", 3, 800).options).toMatchObject({ statement_timeout: 800, query_timeout: 1800, idle_in_transaction_session_timeout: 10_000 });
+    expect(createPool("postgres://user@db/tenants", 3, 20_000).options).toMatchObject({ idle_in_transaction_session_timeout: 40_000 });
+  });
+
+  it("puts no limit on a migration but the one for its connection", () => {
+    const { options } = createMigrationPool("postgres://user@db/tenants");
+    expect(options).toMatchObject({ max: 1, connectionTimeoutMillis: 3000 });
+    expect(options).not.toHaveProperty("statement_timeout");
+    expect(options).not.toHaveProperty("query_timeout");
   });
 });

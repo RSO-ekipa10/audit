@@ -41,8 +41,9 @@ export class PostgresStore implements Store {
 
 /**
  * A connection that cannot be had within 3 s fails the request instead of queueing it forever, and so does a statement
- * after `statementTimeoutMs`, waits for a lock included. The server ends both, and a transaction nobody goes on with
- * for twice as long, so neither holds one of the few connections for good.
+ * after `statementTimeoutMs`, waits for a lock included. The server ends it, and pg itself a second later when the server
+ * says nothing at all (it hangs, or the network to it is gone). A transaction nobody goes on with ends after at least
+ * 10 s. So nothing holds one of the few connections for good.
  */
 export function createPool(connectionString: string, max: number, statementTimeoutMs = 5000): pg.Pool {
   return new pg.Pool({
@@ -51,6 +52,10 @@ export function createPool(connectionString: string, max: number, statementTimeo
     connectionTimeoutMillis: 3000,
     idleTimeoutMillis: 30_000,
     statement_timeout: statementTimeoutMs,
-    idle_in_transaction_session_timeout: 2 * statementTimeoutMs,
+    query_timeout: statementTimeoutMs + 1000,
+    idle_in_transaction_session_timeout: Math.max(10_000, 2 * statementTimeoutMs),
   });
 }
+
+/** One connection without those limits: a migration, or the wait for another instance's, may take longer. */
+export const createMigrationPool = (connectionString: string): pg.Pool => new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 3000 });

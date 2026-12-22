@@ -4,7 +4,7 @@ import { MemoryStore } from "./adapters/memory/memory-store.js";
 import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js";
 import { NatsEventConsumer } from "./adapters/nats/nats-event-consumer.js";
 import { runMigrations } from "./adapters/postgres/migrate.js";
-import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { PostgresStore, createMigrationPool, createPool } from "./adapters/postgres/postgres-store.js";
 import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig } from "./config.js";
@@ -24,16 +24,22 @@ const MIGRATION_ATTEMPTS = 10;
 const MIGRATION_RETRY_MS = 3000;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function migrate(pool: pg.Pool, logger: Logger): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await runMigrations(pool, logger);
-      return;
-    } catch (error) {
-      if (attempt >= MIGRATION_ATTEMPTS) throw error;
-      logger.warn({ attempt, err: error }, "The database is not ready for migrations, trying again");
-      await sleep(MIGRATION_RETRY_MS);
+async function migrate(databaseUrl: string, logger: Logger): Promise<void> {
+  const pool = createMigrationPool(databaseUrl);
+  pool.on("error", (error) => logger.warn({ err: error }, "The connection for the migrations failed while idle"));
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await runMigrations(pool, logger);
+        return;
+      } catch (error) {
+        if (attempt >= MIGRATION_ATTEMPTS) throw error;
+        logger.warn({ attempt, err: error }, "The database is not ready for migrations, trying again");
+        await sleep(MIGRATION_RETRY_MS);
+      }
     }
+  } finally {
+    await pool.end();
   }
 }
 
@@ -57,7 +63,7 @@ async function main(): Promise<void> {
   if (config.databaseUrl !== null) {
     pool = createPool(config.databaseUrl, config.databasePoolMax, config.databaseStatementTimeoutMs);
     pool.on("error", (error) => logger.error({ err: error }, "An idle database connection failed"));
-    await migrate(pool, logger);
+    await migrate(config.databaseUrl, logger);
     store = new PostgresStore(pool, logger);
   } else {
     logger.warn({}, "DATABASE_URL is not set: the log stays in memory (APP_ENV=local)");
