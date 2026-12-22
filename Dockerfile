@@ -3,7 +3,7 @@
 # (the Node.js major of "engines" in package.json); Dependabot proposes the updates.
 
 # --- build -------------------------------------------------------------------------------------------------
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS build
+FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS build
 WORKDIR /app
 
 # Dependencies first: this layer stays cached while only the source changes.
@@ -15,12 +15,14 @@ COPY src ./src
 RUN npm run build
 
 # --- runtime -----------------------------------------------------------------------------------------------
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS runtime
+FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# npm goes once it has done its part: nothing runs it here, and most known vulnerabilities of the base image are in it.
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
+    && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-*
 
 COPY --from=build /app/dist ./dist
 # Read at start: dist/adapters/postgres/migrate.js finds them three folders up, beside dist.
