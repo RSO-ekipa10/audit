@@ -56,6 +56,36 @@ export function responseErrors(path: string, method: string, status: number, bod
   return errorsOf(validatorOf(openapiAjv, openapi, media.schema as object), body);
 }
 
+export interface DocumentedBody {
+  /** The operation with "request" or its status, e.g. "listAuditEntries 200". */
+  where: string;
+  /** Undefined for a request body. */
+  status?: number;
+  schema: object;
+  /** What the contract shows for it, named or not. */
+  examples: unknown[];
+}
+
+/** Every JSON body contracts/openapi.yaml documents, a shared answer once per operation that gives it. */
+export function documentedBodies(): DocumentedBody[] {
+  const found: DocumentedBody[] = [];
+  const collect = (where: string, holder: any, status?: number): void => {
+    for (const [type, media] of Object.entries<any>(resolve(openapi, holder)?.content ?? {})) {
+      if (!type.endsWith("json")) continue;
+      const examples = media.examples ? Object.values<any>(media.examples).map((example) => example.value) : "example" in media ? [media.example] : [];
+      found.push({ where, schema: media.schema, examples, ...(status === undefined ? {} : { status }) });
+    }
+  };
+  for (const operation of Object.values<any>(openapi["paths"]).flatMap((item) => Object.values<any>(item))) {
+    collect(`${operation.operationId} request`, operation.requestBody);
+    for (const [status, response] of Object.entries(operation.responses)) collect(`${operation.operationId} ${status}`, response, Number(status));
+  }
+  return found;
+}
+
+/** What contracts/openapi.yaml has against a value as one of its schemas. */
+export const schemaErrors = (schema: object, value: unknown): string[] => errorsOf(validatorOf(openapiAjv, openapi, schema), value);
+
 /** What contracts/asyncapi.yaml has against a message as one of its schemas, e.g. "CloudEventEnvelope". */
 export function eventErrors(schemaName: string, event: unknown): string[] {
   const schema = asyncapi["components"]?.schemas?.[schemaName] as object | undefined;

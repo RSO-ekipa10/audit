@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
+import { STATUS_CODES } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ACTOR_KEYS, SUBJECT_KEYS, buildEntry } from "../../src/domain/audit-entry.js";
 import { parseReceivedEvent } from "../../src/domain/envelope.js";
-import { canonicalEntry, verifyChain } from "../../src/domain/hash-chain.js";
+import { canonicalEntry, computeHash, verifyChain } from "../../src/domain/hash-chain.js";
 import { CONSUMED_STREAMS } from "../../src/domain/streams.js";
 import { entryJson } from "../../src/web/routes/audit.js";
 import { schemas } from "../../src/web/schemas.js";
-import { asyncapi, eventErrors, openapi, resolve, responseErrors } from "../support/contracts.js";
+import { asyncapi, documentedBodies, eventErrors, openapi, resolve, responseErrors, schemaErrors } from "../support/contracts.js";
 import { EVENT_TIME, MARKET_ID, TENANT_A, cloudEvent, createHarness, eventId, receivedEvent } from "../support/harness.js";
 
 // The contracts were written first. These tests keep the code to them: the routes, the query parameters, the bodies
@@ -126,6 +127,42 @@ describe("contracts/openapi.yaml as a document", () => {
         expect(Object.keys(resolve(openapi, response).content), `${named(operation)} ${status}`).toEqual(["application/problem+json"]);
       }
     }
+  });
+});
+
+describe("the examples of contracts/openapi.yaml", () => {
+  const bodies = documentedBodies();
+
+  it("are there for every body, and each fits its schema", () => {
+    for (const { where, schema, examples } of bodies) {
+      expect(examples.length, where).toBeGreaterThan(0);
+      for (const example of examples) expect(schemaErrors(schema, example), where).toEqual([]);
+    }
+  });
+
+  it("show problems as the web layer writes them", () => {
+    for (const { where, status = 0, examples } of bodies.filter((body) => (body.status ?? 0) >= 400)) {
+      for (const example of examples as Array<{ code: string; detail: string }>) {
+        expect(example, where).toMatchObject({
+          type: `urn:chance:problem:${example.code.replaceAll("_", "-")}`,
+          title: STATUS_CODES[status],
+          status,
+          instance: expect.stringMatching(/^\/(v1|health)\//),
+        });
+        expect(example.detail, where).not.toBe("");
+      }
+    }
+  });
+
+  // A reader may check the rule of contracts/README.md on them.
+  it("show entries of a real chain: every hash is the entry's own, and each entry links to the one below", () => {
+    const [page] = bodies.find(({ where }) => where === "listAuditEntries 200")?.examples as [{ items: Array<ReturnType<typeof entryJson>> }];
+    expect(page.items.length).toBeGreaterThan(1);
+    page.items.forEach((entry, index) => {
+      const older = page.items[index + 1];
+      expect(computeHash({ ...entry, occurredAt: new Date(entry.occurredAt) }), `seq ${entry.seq}`).toBe(entry.hash);
+      if (older !== undefined) expect([entry.seq, entry.prevHash], `seq ${entry.seq}`).toEqual([older.seq + 1, older.hash]);
+    });
   });
 });
 
