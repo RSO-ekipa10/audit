@@ -25,6 +25,7 @@ describe("loadConfig", () => {
     expect(loadConfig(production)).toEqual({
       appEnv: "production",
       isLocal: false,
+      version: "unknown",
       port: 8080,
       metricsPort: 9464,
       logLevel: "info",
@@ -116,6 +117,11 @@ describe("loadConfig", () => {
     expect(problemsOf({ ...production, PORT: "9464" })).toEqual(same);
     expect(problemsOf({ ...production, PORT: "7000", METRICS_PORT: "7000" })).toEqual(same);
     expect(loadConfig({ ...production, PORT: "9464", METRICS_PORT: "8080" })).toMatchObject({ port: 9464, metricsPort: 8080 });
+  });
+
+  it("takes the version the image was built with, and calls an empty one unknown", () => {
+    expect(loadConfig({ ...production, SERVICE_VERSION: "4f2e1b3" }).version).toBe("4f2e1b3");
+    expect(loadConfig({ ...production, SERVICE_VERSION: "" }).version).toBe("unknown");
   });
 
   it("checks the log level", () => {

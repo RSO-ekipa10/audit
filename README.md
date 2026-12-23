@@ -134,6 +134,7 @@ only, the broker, and its own database.
 | `AUTH_ROLES_CLAIM`, `AUTH_TENANT_CLAIM` | Claim paths, default `realm_access.roles` (read for `platform-admin` only) and `organization` (exactly one organization; its group `/tenant-admin` or `/trader` in `organization.<alias>.groups` is the tenant role, token contract v2) |
 | `SHUTDOWN_DELAY_MS` | After SIGTERM, how long readiness answers 503 before the server closes; default 5000 (0 locally), at most 15000 |
 | `LOG_LEVEL` | `fatal` to `silent`, default `info` |
+| `SERVICE_VERSION` | The running version, in every log line (`version`) and in the metric `service_info`; default `unknown`. The image sets it itself, from its build argument `VERSION` (the commit) |
 
 A production start with a missing or malformed setting stops at once with a message that names every problem (never a
 value). In the cluster the Secret `audit-env` holds `DATABASE_URL`; the other settings are in the chart's ConfigMap.
@@ -155,6 +156,7 @@ reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](s
 | `http_request_duration_seconds` | histogram, prom-client's default buckets (5 ms to 10 s) | the same |
 | `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` (not in use) |
 | `db_pool_waiting_clients` | gauge | none |
+| `service_info` | gauge, always 1 | `version`: the commit that runs, or `unknown` |
 | `process_*`, `nodejs_*` | prom-client's default process metrics | |
 
 - **Where.** `GET /metrics` on `METRICS_PORT` (9464), a listener of its own that answers `404` to every other path.

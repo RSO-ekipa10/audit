@@ -54,7 +54,7 @@ async function main(): Promise<void> {
     }
     throw error;
   }
-  const logger = createLogger(config.logLevel);
+  const logger = createLogger(config.logLevel, config.version);
   logger.info({ appEnv: config.appEnv }, "Starting audit");
 
   // Adapters. Without a database (local only) the log stays in memory.
@@ -87,7 +87,7 @@ async function main(): Promise<void> {
   let shuttingDown = false;
 
   // The pool's gauges come with a database; the memory store has no pool to report.
-  const metrics = createMetrics({ tenantOf: tenantOfRequest, pool: pool ?? undefined });
+  const metrics = createMetrics({ tenantOf: tenantOfRequest, version: config.version, pool: pool ?? undefined });
 
   const app = buildApp({
     logger,

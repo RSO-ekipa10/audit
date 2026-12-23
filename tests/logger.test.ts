@@ -8,11 +8,17 @@ import { TENANT_A, createHarness } from "./support/harness.js";
 
 function lines() {
   const written: string[] = [];
-  const logger = createLogger("info", new Writable({ write: (chunk: Buffer, _encoding, done) => (written.push(chunk.toString("utf8")), done()) }));
+  const logger = createLogger("info", "c0ffee", new Writable({ write: (chunk: Buffer, _encoding, done) => (written.push(chunk.toString("utf8")), done()) }));
   return { logger, last: () => JSON.parse(written.at(-1) ?? "null") as Record<string, unknown> };
 }
 
 describe("the logger", () => {
+  it("names the service and its version in every line", () => {
+    const { logger, last } = lines();
+    logger.child({ correlationId: "corr-1" }).info("hello");
+    expect(last()).toMatchObject({ service: "audit", version: "c0ffee", correlationId: "corr-1", msg: "hello" });
+  });
+
   it("logs the error of an idle connection without the client the pool hangs on it", () => {
     const { logger, last } = lines();
     logger.error({ err: Object.assign(new Error("terminating connection"), { code: "57P01", client: { user: "audit", secretKey: 4711 } }) }, "An idle database connection failed");

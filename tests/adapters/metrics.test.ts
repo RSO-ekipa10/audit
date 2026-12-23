@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 function application(options: { tenantOf?: MetricsOptions["tenantOf"]; getKey?: JWTVerifyGetKey } = {}): { metrics: Metrics; app: FastifyInstance } {
-  const metrics = createMetrics({ tenantOf: options.tenantOf ?? tenantOfRequest });
+  const metrics = createMetrics({ tenantOf: options.tenantOf ?? tenantOfRequest, version: "c0ffee" });
   const app = Fastify({ logger: false });
   open.push(app);
   app.decorateRequest("auth", null);
@@ -225,6 +225,11 @@ describe("the registry", () => {
     expect(text).toContain("# TYPE nodejs_eventloop_lag_seconds gauge");
   });
 
+  it("says which version runs before the first request", async () => {
+    const samples = parseSamples(await application().metrics.registry.metrics());
+    expect(samples.filter(({ name }) => name === "service_info")).toEqual([{ name: "service_info", labels: { version: "c0ffee" }, value: 1 }]);
+  });
+
   it("belongs to one createMetrics call: a second one starts from nothing", async () => {
     const first = application();
     const second = application();
@@ -236,7 +241,7 @@ describe("the registry", () => {
 });
 
 describe("the gauges of the database pool", () => {
-  const pooled = (pool: NonNullable<MetricsOptions["pool"]>) => createMetrics({ tenantOf: tenantOfRequest, pool }).registry;
+  const pooled = (pool: NonNullable<MetricsOptions["pool"]>) => createMetrics({ tenantOf: tenantOfRequest, version: "c0ffee", pool }).registry;
   const poolSamples = async (registry: Metrics["registry"]) => parseSamples(await registry.metrics()).filter((sample) => sample.name.startsWith("db_pool_"));
 
   it("show the pool's counts as they are at the scrape, not as they were at the start", async () => {

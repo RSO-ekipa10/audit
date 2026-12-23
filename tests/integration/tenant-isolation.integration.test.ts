@@ -46,7 +46,7 @@ beforeAll(async () => {
   }
   keys = await createTestKeys();
   app = buildApp({
-    logger: createLogger("silent"),
+    logger: createLogger("silent", "test"),
     auth: { issuer: ISSUER, audience: AUDIENCE, getKey: keys.getKey, rolesClaim: "realm_access.roles", tenantClaim: "organization" },
     health: { ping: () => deps.store.ping(), isDraining: () => false },
     useCases: createUseCases(deps),

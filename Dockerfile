@@ -28,6 +28,11 @@ COPY --from=build /app/dist ./dist
 # Read at start: dist/adapters/postgres/migrate.js finds them three folders up, beside dist.
 COPY migrations ./migrations
 
+# The commit this image is built from, for the logs and metrics; the service calls an empty one "unknown". Down here,
+# since every layer below an ARG is built again when its value changes.
+ARG VERSION=""
+ENV SERVICE_VERSION=$VERSION
+
 # The base image's unprivileged user; the chart enforces a non-root user and a read-only file system as well.
 USER node
 EXPOSE 8080

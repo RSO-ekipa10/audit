@@ -29,7 +29,7 @@ vi.mock("../src/adapters/postgres/migrate.js", async (original) => ({
 const log = vi.hoisted((): string[] => []);
 vi.mock("../src/logger.js", async (original) => {
   const { createLogger } = await original<typeof LoggerModule>();
-  return { createLogger: () => createLogger("info", { write: (line) => void log.push(line) }) };
+  return { createLogger: (_level: string, version: string) => createLogger("info", version, { write: (line) => void log.push(line) }) };
 });
 
 // A busy machine, not the service, decides how long these take; only a test that hangs gets this far.

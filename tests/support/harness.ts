@@ -124,7 +124,7 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
   });
   const auth: AuthOptions = { issuer: ISSUER, audience: AUDIENCE, getKey, rolesClaim: "realm_access.roles", tenantClaim: "organization" };
   const app = buildApp({
-    logger: createLogger(options.logLevel ?? "info", sink),
+    logger: createLogger(options.logLevel ?? "info", "test", sink),
     auth,
     health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining },
     useCases,
