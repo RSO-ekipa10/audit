@@ -10,7 +10,7 @@ info:
       `tenant-admin` (see `bearerAuth`). The caller's tenant comes from the token alone: no path, query or header
       names a tenant, so an admin reads their own tenant's log and no other.
     - Errors are RFC 9457 `application/problem+json`: `401` for a token that does not hold, `403` for one without the
-      role `tenant-admin` or without a tenant.
+      role `tenant-admin` or without a tenant, `500` `internal_error` for a failure nobody expected.
     - A SHA-256 hash chains each entry to the one before (`contracts/README.md`); `GET /v1/audit/verify` recomputes
       the chain of the caller's tenant.
     - The gateway routes the prefix `/v1/audit`, never the health paths.
@@ -99,6 +99,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuditPage'
+              example:
+                items:
+                  - seq: 4
+                    eventId: 01a313b4-0678-7b86-acce-894a329ea463
+                    eventType: si.chance.payments.DepositSucceeded.v1
+                    source: /chance/payments
+                    subject: 01a313b1-8ca0-7f82-b9de-4cbbb6f56086
+                    actor: 8e2d4a71-96b5-4f0c-a3de-1c7f5b20d968
+                    occurredAt: '2027-01-14T10:17:42.264Z'
+                    recordedAt: '2027-01-14T10:17:43.018Z'
+                    correlationId: 6a39ab67-45c5-4fe4-a502-e7faa5d2b1a0
+                    causationId: evt_I7qBWRPG5UqQGNsuN6QFYX48
+                    payload:
+                      depositId: 01a313b1-8ca0-7f82-b9de-4cbbb6f56086
+                      tenantId: 0193f1c2-7a4e-7c3b-9d51-2f6a8b0c4e11
+                      userId: 8e2d4a71-96b5-4f0c-a3de-1c7f5b20d968
+                      amount: 2500
+                      succeededAt: '2027-01-14T10:17:42.264Z'
+                    prevHash: e5de43ff49f57d05ea60697971b4c48309cb72b932416acf71d73154207bd9d3
+                    hash: 270abaf01e693f59dc14209b6bd18e5c475920cdab355ac48c4a2833040a8346
+                  - seq: 3
+                    eventId: 01a30fd9-5b80-786d-9abf-1a137f98fc28
+                    eventType: si.chance.tenants.MemberJoined.v1
+                    source: /chance/tenants
+                    subject: 8e2d4a71-96b5-4f0c-a3de-1c7f5b20d968
+                    actor: 8e2d4a71-96b5-4f0c-a3de-1c7f5b20d968
+                    occurredAt: '2027-01-13T16:20:00.000Z'
+                    recordedAt: '2027-01-13T16:20:00.737Z'
+                    correlationId: 359e0e13-e7b1-4e31-afb7-78e31b82768d
+                    causationId: 01a30fd9-5b80-7442-a978-220ef2fd95c3
+                    payload:
+                      tenantId: 0193f1c2-7a4e-7c3b-9d51-2f6a8b0c4e11
+                      userId: 8e2d4a71-96b5-4f0c-a3de-1c7f5b20d968
+                      role: trader
+                      joinedAt: '2027-01-13T16:20:00.000Z'
+                      via: invite
+                    prevHash: 0ae6e9e64bdaa4d7629eac4cb2f1e7013ce4aa95e3d2f5ac0b7f3d521826a244
+                    hash: e5de43ff49f57d05ea60697971b4c48309cb72b932416acf71d73154207bd9d3
+                nextCursor: c2VxOjM
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -130,6 +169,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VerifyResult'
+              examples:
+                intact:
+                  value:
+                    valid: true
+                    entries: 4
+                    brokenAtSeq: null
+                broken:
+                  value:
+                    valid: false
+                    entries: 4
+                    brokenAtSeq: 3
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -152,6 +202,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+              example:
+                status: up
   /health/ready:
     get:
       tags: [Health]
@@ -169,12 +221,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+              example:
+                status: up
         '503':
           description: The database does not answer (`not_ready`), or the service is shutting down (`shutting_down`)
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+              examples:
+                not_ready:
+                  value:
+                    type: urn:chance:problem:not-ready
+                    title: Service Unavailable
+                    status: 503
+                    detail: The database does not answer
+                    instance: /health/ready
+                    code: not_ready
+                shutting_down:
+                  value:
+                    type: urn:chance:problem:shutting-down
+                    title: Service Unavailable
+                    status: 503
+                    detail: The service is shutting down
+                    instance: /health/ready
+                    code: shutting_down
   /health/live:
     get:
       tags: [Health]
@@ -189,6 +260,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+              example:
+                status: up
 
 components:
   securitySchemes:
@@ -231,6 +304,16 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:chance:problem:validation-failed
+            title: Bad Request
+            status: 400
+            detail: 'The request is invalid: limit must be <= 100'
+            instance: /v1/audit
+            code: validation_failed
+            errors:
+              - field: limit
+                message: must be <= 100
     Unauthorized:
       description: No bearer token, or one that does not hold
       headers:
@@ -242,12 +325,26 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:chance:problem:unauthorized
+            title: Unauthorized
+            status: 401
+            detail: The token is not valid
+            instance: /v1/audit
+            code: unauthorized
     Forbidden:
       description: The token lacks the role `tenant-admin`, or names no tenant
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:chance:problem:forbidden
+            title: Forbidden
+            status: 403
+            detail: The tenant-admin role is required
+            instance: /v1/audit
+            code: forbidden
     TooManyRequests:
       description: |
         The caller's organization already has its share of the service's requests in progress (code `tenant_busy`).
@@ -261,6 +358,13 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:chance:problem:tenant-busy
+            title: Too Many Requests
+            status: 429
+            detail: This organization has too many requests in progress; try again shortly
+            instance: /v1/audit
+            code: tenant_busy
     ServiceUnavailable:
       description: |
         Ask again after `Retry-After` seconds. The code says why: `identity_provider_unavailable` (the token's signing
@@ -280,6 +384,47 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+          examples:
+            identity_provider_unavailable:
+              value:
+                type: urn:chance:problem:identity-provider-unavailable
+                title: Service Unavailable
+                status: 503
+                detail: The signing keys of the identity provider cannot be fetched; try again shortly
+                instance: /v1/audit
+                code: identity_provider_unavailable
+            tenant_not_ready:
+              value:
+                type: urn:chance:problem:tenant-not-ready
+                title: Service Unavailable
+                status: 503
+                detail: The tenant is not ready yet, try again shortly
+                instance: /v1/audit
+                code: tenant_not_ready
+            database_unavailable:
+              value:
+                type: urn:chance:problem:database-unavailable
+                title: Service Unavailable
+                status: 503
+                detail: The service's database is out of reach or too busy; try again shortly
+                instance: /v1/audit
+                code: database_unavailable
+            overloaded:
+              value:
+                type: urn:chance:problem:overloaded
+                title: Service Unavailable
+                status: 503
+                detail: The service has too many requests in progress; try again shortly
+                instance: /v1/audit
+                code: overloaded
+            verify_busy:
+              value:
+                type: urn:chance:problem:verify-busy
+                title: Service Unavailable
+                status: 503
+                detail: A check of this tenant's log is running already; try again once it is done
+                instance: /v1/audit/verify
+                code: verify_busy
 
   schemas:
     Problem:
