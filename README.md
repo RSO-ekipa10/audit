@@ -139,8 +139,8 @@ A production start with a missing or malformed setting stops at once with a mess
 value). In the cluster the Secret `audit-env` holds `DATABASE_URL`; the other settings are in the chart's ConfigMap.
 
 `AUTH_ISSUER` in `helm/values-prod.yaml` is empty on purpose: its value, `https://<public host>/realms/chance`, comes
-from the pipeline's public host. A deploy without it stops at start with "AUTH_ISSUER is required" (the Pod restarts
-and the deploy rolls back) instead of answering every token with 401.
+from the pipeline's public host. A version without it stops at start with "AUTH_ISSUER is required" (the old Pods
+go on serving and the version is taken back) instead of answering every token with 401.
 
 ## Metrics
 
@@ -236,5 +236,6 @@ four consumers exist: they look for their streams again after a pause that grows
 
 Pull requests run lint, type check, tests with coverage and the chart checks; a push to `main` also builds the image
 once and pushes it to Docker Hub. The steps live in the organization's shared workflow; see
-[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). The Helm deploy to the prod namespace, with its smoke
-test and automatic rollback, is switched off for now (`deploy: false`).
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). A push to `main` also releases the version: the pipeline writes the commit and the image digest into the repository
+[`deployments`](https://github.com/RSO-ekipa10/deployments), from where Argo CD brings them into the namespace `prod`, runs
+the smoke test and has a failed version taken back.

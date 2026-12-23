@@ -22,8 +22,7 @@ service:
 metrics:
   port: 9464
 
-# Extra Pod annotations. The pipeline adds checksum/app-env, so the Pods restart when the Secret audit-env changes.
-# The prometheus.io/* ones are the chart's own (from metrics.port) and are refused here.
+# Extra Pod annotations. The prometheus.io/* ones are the chart's own (from metrics.port) and are refused here.
 podAnnotations: {}
 
 # The only secret setting, DATABASE_URL, comes from this Secret as an environment variable. The pipeline creates it from

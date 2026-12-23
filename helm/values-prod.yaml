@@ -16,3 +16,7 @@ resources:
     memory: 96Mi
   limits:
     memory: 256Mi
+
+# Only the gateway reaches the API, and only Prometheus the metrics.
+networkPolicy:
+  enabled: true
