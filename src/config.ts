@@ -21,6 +21,8 @@ export interface Config {
   /** Where the listener of GET /metrics binds; never the API port. */
   metricsPort: number;
   logLevel: string;
+  /** Where the traces go (OTLP over HTTP); null sends none. */
+  tracesEndpoint: string | null;
   /** Null only in local mode: the service then keeps its data in memory. */
   databaseUrl: string | null;
   databasePoolMax: number;
@@ -122,6 +124,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     metricsPort,
     logLevel,
+    tracesEndpoint: url("OTEL_EXPORTER_OTLP_ENDPOINT", ["http:", "https:"], text("OTEL_EXPORTER_OTLP_ENDPOINT")),
     databaseUrl,
     databasePoolMax: integer("DATABASE_POOL_MAX", 5, 1, 50),
     databaseStatementTimeoutMs: integer("DATABASE_STATEMENT_TIMEOUT_MS", 5000, 100, 60_000),

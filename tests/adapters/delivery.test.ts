@@ -12,6 +12,7 @@ function message(text: string, deliveryCount = 1) {
   const result: Delivery & { done: string[]; delay?: number; reason?: string } = {
     data: new TextEncoder().encode(text),
     subject: `chance.markets.MarketOpened.${TENANT_A}`,
+    traceparent: null,
     deliveryCount,
     done,
     ack: () => done.push("ack"),

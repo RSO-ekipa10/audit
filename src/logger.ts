@@ -1,9 +1,11 @@
 import { pino } from "pino";
 import type { DestinationStream, Logger } from "pino";
+import { traceMixin } from "./adapters/tracing/log.js";
 
 /**
- * JSON logs; every line names the service and its version. The Authorization header and cookies are redacted wherever a
- * log line could carry them; the web layer binds the request, correlation, tenant and user ids.
+ * JSON logs; every line names the service and its version, and one written inside a trace the trace (trace_id, span_id).
+ * The Authorization header and cookies are redacted wherever a log line could carry them; the web layer binds the
+ * request, correlation, tenant and user ids.
  */
 export function createLogger(level: string, version: string, destination?: DestinationStream): Logger {
   return pino(
@@ -11,6 +13,7 @@ export function createLogger(level: string, version: string, destination?: Desti
       level,
       base: { service: "audit", version },
       timestamp: pino.stdTimeFunctions.isoTime,
+      mixin: traceMixin,
       redact: {
         paths: ["req.headers.authorization", "req.headers.cookie", "headers.authorization", "authorization", "*.authorization"],
         censor: "[redacted]",

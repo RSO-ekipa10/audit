@@ -29,6 +29,7 @@ describe("loadConfig", () => {
       port: 8080,
       metricsPort: 9464,
       logLevel: "info",
+      tracesEndpoint: null,
       databaseUrl: production.DATABASE_URL,
       databasePoolMax: 5,
       databaseStatementTimeoutMs: 5000,
@@ -122,6 +123,12 @@ describe("loadConfig", () => {
   it("takes the version the image was built with, and calls an empty one unknown", () => {
     expect(loadConfig({ ...production, SERVICE_VERSION: "4f2e1b3" }).version).toBe("4f2e1b3");
     expect(loadConfig({ ...production, SERVICE_VERSION: "" }).version).toBe("unknown");
+  });
+
+  it("sends traces nowhere unless it is told where, and takes http:// and https:// only", () => {
+    expect(loadConfig({ ...production, OTEL_EXPORTER_OTLP_ENDPOINT: "" }).tracesEndpoint).toBeNull();
+    expect(loadConfig({ ...production, OTEL_EXPORTER_OTLP_ENDPOINT: "http://tempo:4318" }).tracesEndpoint).toBe("http://tempo:4318");
+    expect(problemsOf({ ...production, OTEL_EXPORTER_OTLP_ENDPOINT: "tempo:4318" })).toEqual(["OTEL_EXPORTER_OTLP_ENDPOINT must be a URL starting with http:// or https://"]);
   });
 
   it("checks the log level", () => {
