@@ -156,7 +156,7 @@ reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](s
 | Series | Type | Labels |
 |---|---|---|
 | `http_requests_total` | counter | `method`, `route`, `status_code`, `tenant` |
-| `http_request_duration_seconds` | histogram, prom-client's default buckets (5 ms to 10 s) | the same |
+| `http_request_duration_seconds` | histogram, prom-client's default buckets (5 ms to 10 s) | `method`, `route`, `status_code`; no `tenant`, since each combination is 14 series and anybody can create a tenant |
 | `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` (not in use) |
 | `db_pool_waiting_clients` | gauge | none |
 | `service_info` | gauge, always 1 | `version`: the commit that runs, or `unknown` |
