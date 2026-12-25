@@ -103,6 +103,37 @@ function chain(count: number, data: (n: number) => Record<string, unknown> = (n)
 const readLog = (tenantId: string): Promise<AuditEntry[]> => store.tenantTransaction(tenantId, ({ entries }) => entries.readChain(0, 1000));
 
 describe("the migrations", () => {
+  it("leave a table alone that is in use for more than two seconds, let its writers through, and change it at the next try", async () => {
+    await pool.query("CREATE DATABASE busy_table");
+    const uri = new URL(container.getConnectionUri());
+    uri.pathname = "/busy_table";
+    const busy = createPool(uri.toString(), 3);
+    const folder = await mkdtemp(join(tmpdir(), "audit-busy-"));
+    try {
+      await runMigrations(busy, logger);
+      await writeFile(join(folder, "900_probe.sql"), "ALTER TABLE shared.inbox ADD COLUMN probe integer;\n");
+      const newer = { shared: pathToFileURL(`${folder}/`), tenant: pathToFileURL(`${folder}/`) };
+      const user = await busy.connect();
+      try {
+        // The version before, in the middle of its work.
+        await user.query("BEGIN");
+        await user.query("LOCK TABLE shared.inbox IN ROW EXCLUSIVE MODE");
+        const refused = expect(runMigrations(busy, logger, newer)).rejects.toMatchObject({ code: "55P03" });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        // Behind the ALTER, and still within the limit of its statement.
+        await busy.query("INSERT INTO shared.inbox (consumer, event_id, event_type, processed_at) VALUES ('probe', $1, 'probe', $2)", [eventId(1), NOW]);
+        await refused;
+        await user.query("COMMIT");
+      } finally {
+        user.release();
+      }
+      await expect(runMigrations(busy, logger, newer)).resolves.toEqual({ shared: ["900_probe.sql"], tenants: {} });
+    } finally {
+      await busy.end();
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it("make the shared schema with the registry and the inbox, and no outbox", async () => {
     expect(await columns("shared", "tenant_registry")).toEqual(["tenant_id", "schema_name", "created_at"]);
     expect(await columns("shared", "inbox")).toEqual(["consumer", "event_id", "event_type", "processed_at"]);

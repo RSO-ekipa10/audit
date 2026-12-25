@@ -8,6 +8,11 @@ import { inTransaction, withClient } from "./with-client.js";
 // Whoever migrates takes this advisory lock, so a start and a new tenant never migrate at the same time. Advisory keys
 // share one space per database; this service numbers its keys from 726001.
 const MIGRATION_LOCK_KEY = 726_001;
+/**
+ * How long a file waits for a table that the version before still works with. An ALTER TABLE that waits lets nobody else
+ * at the table either, so it gives up long before their statements do; the start tries again a little later.
+ */
+const LOCK_WAIT_MS = 2000;
 const MIGRATION_FILE = /^(\d{3,})_[a-z0-9_]+\.sql$/;
 
 export interface MigrationDirectories {
@@ -90,7 +95,11 @@ async function applyPending(db: Db, target: Target, files: readonly MigrationFil
       else await db.query(file.sql);
       await db.query(`INSERT INTO ${table} (version, checksum) VALUES ($1, $2)`, [file.version, file.checksum]);
     };
-    await (target.ownTransactions ? inTransaction(db, apply) : apply());
+    const alone = async (): Promise<void> => {
+      await db.query(`SET LOCAL lock_timeout = ${LOCK_WAIT_MS}`);
+      await apply();
+    };
+    await (target.ownTransactions ? inTransaction(db, alone) : apply());
     applied.push(file.version);
     logger.info({ migration: file.version, schema: target.schema }, "Applied a migration");
   }

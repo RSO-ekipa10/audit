@@ -3,8 +3,9 @@
 //
 // What each service exposes, so that one dashboard and one set of alerts read them all:
 //   - prom-client 15 on a registry of the service's own, with prom-client's default process metrics.
-//   - http_requests_total (counter) and http_request_duration_seconds (histogram, prom-client's default buckets),
-//     both with the labels method, route, status_code and tenant.
+//   - http_requests_total (counter) with the labels method, route, status_code and tenant, and
+//     http_request_duration_seconds (histogram, prom-client's default buckets) with the same ones except tenant: every
+//     combination of its labels is 14 series, and anybody can create a tenant.
 //   - route is the template of the matched route ("/v1/items/:id"), or "unmatched" when no route matched. A raw URL or
 //     an id as a label value would grow the number of series without bound.
 //   - tenant is the tenant of the token that the service itself verified, or "none". It is never read from a header
@@ -61,7 +62,7 @@ export interface MetricsServer {
   close(): Promise<void>;
 }
 
-const LABEL_NAMES = ["method", "route", "status_code", "tenant"] as const;
+const LABEL_NAMES = ["method", "route", "status_code"] as const;
 
 // A scrape still being answered when the listener closes gets this long; after it the connection is cut.
 const CLOSE_GRACE_MS = 1000;
@@ -76,7 +77,7 @@ export function createMetrics(options: MetricsOptions): Metrics {
   const requests = new Counter({
     name: "http_requests_total",
     help: "Answered HTTP requests by method, route template, status code and tenant.",
-    labelNames: LABEL_NAMES,
+    labelNames: [...LABEL_NAMES, "tenant"] as const,
     registers: [registry],
   });
   const durations = new Histogram({
@@ -130,8 +131,8 @@ export function createMetrics(options: MetricsOptions): Metrics {
   const routeLabel = (request: FastifyRequest): string => request.routeOptions.url ?? UNMATCHED_ROUTE;
 
   const record = (request: FastifyRequest, reply: FastifyReply, route: string, tenant: string): void => {
-    const labels = { method: request.method, route, status_code: String(reply.statusCode), tenant };
-    requests.inc(labels);
+    const labels = { method: request.method, route, status_code: String(reply.statusCode) };
+    requests.inc({ ...labels, tenant });
     // elapsedTime is in milliseconds, counted from the moment Fastify got the request.
     durations.observe(labels, reply.elapsedTime / 1000);
   };

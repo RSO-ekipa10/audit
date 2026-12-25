@@ -87,7 +87,8 @@ only, the broker, and its own database.
   `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement; when it says nothing at all (it hangs, or the network
   is gone), the service gives up a second later and closes the connection. PostgreSQL also ends a transaction nobody goes
   on with, after twice that time and at least 10 s, so nothing keeps a connection from the others. Two things may take
-  longer: the migrations at start have a connection of their own without limits, and each statement that makes a new
+  longer: the migrations at start have a connection of their own without limits (only for a table that is in use a file waits no
+  longer than 2 s, and the start tries again), and each statement that makes a new
   tenant's schema gets 30 s, as it may have to wait for another Pod's migrations. A verification needs no exception,
   since each of its statements reads 500 entries.
 - **Too much at once.** With `MAX_REQUESTS_IN_FLIGHT` requests in progress, or an event loop that lags more than
@@ -155,7 +156,7 @@ reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](s
 | Series | Type | Labels |
 |---|---|---|
 | `http_requests_total` | counter | `method`, `route`, `status_code`, `tenant` |
-| `http_request_duration_seconds` | histogram, prom-client's default buckets (5 ms to 10 s) | the same |
+| `http_request_duration_seconds` | histogram, prom-client's default buckets (5 ms to 10 s) | `method`, `route`, `status_code`; no `tenant`, since each combination is 14 series and anybody can create a tenant |
 | `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` (not in use) |
 | `db_pool_waiting_clients` | gauge | none |
 | `service_info` | gauge, always 1 | `version`: the commit that runs, or `unknown` |
