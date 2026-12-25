@@ -1,6 +1,6 @@
 import { jetstream, jetstreamManager } from "@nats-io/jetstream";
 import type { JetStreamManager } from "@nats-io/jetstream";
-import { connect } from "@nats-io/transport-node";
+import { connect, headers } from "@nats-io/transport-node";
 import type { NatsConnection } from "@nats-io/transport-node";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
@@ -12,6 +12,8 @@ import { NatsEventConsumer } from "../../src/adapters/nats/nats-event-consumer.j
 import { runMigrations } from "../../src/adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "../../src/adapters/postgres/postgres-store.js";
 import { systemClock } from "../../src/adapters/system.js";
+import { traceDatabase } from "../../src/adapters/tracing/database.js";
+import { startTracing } from "../../src/adapters/tracing/tracing.js";
 import type { AuditEntry } from "../../src/domain/audit-entry.js";
 import { verifyChain } from "../../src/domain/hash-chain.js";
 import { CONSUMED_STREAMS } from "../../src/domain/streams.js";
@@ -20,6 +22,7 @@ import { createUseCases } from "../../src/usecases/application.js";
 import type { UseCaseDeps } from "../../src/usecases/ports.js";
 import { streamHandlers } from "../../src/usecases/record-event.js";
 import { RecordingLogger, eventId } from "../support/harness.js";
+import { startTraceStore } from "../support/traces.js";
 
 // Needs a Docker daemon: "npm run test:integration". PostgreSQL 18 and NATS with JetStream run in containers, and the
 // service's own store and consumers against them. The test plays the four publishers and, where it stops and starts the
@@ -80,12 +83,16 @@ const settles = <T>(expectations: () => Promise<T>, timeout = 30_000): Promise<T
 
 const addStream = ({ stream, subjects }: ConsumedStream) => manager.streams.add({ name: stream, subjects: [subjects] });
 const streamOf = (service: string): ConsumedStream => CONSUMED_STREAMS.find((stream) => stream.subjects === `chance.${service}.>`) as ConsumedStream;
-const publishRaw = (subject: string, body: string) => jetstream(publisher).publish(subject, new TextEncoder().encode(body));
+const publishRaw = (subject: string, body: string, traceparent?: string) => {
+  const sent = headers();
+  if (traceparent !== undefined) sent.set("traceparent", traceparent);
+  return jetstream(publisher).publish(subject, new TextEncoder().encode(body), { headers: sent });
+};
 
 /** Publishes `<Name>` of a service for a tenant, as that service would: a CloudEvent on chance.<service>.<Name>.<tenant>. */
-function publish(service: string, name: string, tenantId: string, id: string, data: unknown, type = `si.chance.${service}.${name}.v1`) {
+function publish(service: string, name: string, tenantId: string, id: string, data: unknown, type = `si.chance.${service}.${name}.v1`, traceparent?: string) {
   const event = { specversion: "1.0", id, type, source: `/chance/${service}`, time: new Date().toISOString(), datacontenttype: "application/json", tenantid: tenantId, correlationid: "corr", causationid: "cause", data };
-  return publishRaw(`chance.${service}.${name}.${tenantId}`, JSON.stringify(event));
+  return publishRaw(`chance.${service}.${name}.${tenantId}`, JSON.stringify(event), traceparent);
 }
 const publishTenantCreated = (tenantId: string, n: number) => publish("tenants", "TenantCreated", tenantId, eventId(n), { tenantId, name: "Acme" });
 
@@ -207,6 +214,54 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     // A consumer that began at the start of its stream would have met every earlier event again.
     expect(linesSince(mark, "info").filter((line) => line.message?.startsWith("This consumer handled an event with this id before"))).toEqual([]);
     expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 3, brokenAtSeq: null });
+  });
+
+  it("record an event in the trace that its header names, statement by statement, with no value in it and no trace in the entry", async () => {
+    const id = tenant(8);
+    const [traceId, publishing] = ["0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331"];
+    const traces = await startTraceStore();
+    const tracing = await startTracing({ service: "audit", version: "test", endpoint: traces.url, tenantOf: () => null, logger });
+    const tracedPool = createPool(postgres.getConnectionUri(), 2);
+    traceDatabase(tracedPool);
+    const specs = streamHandlers({ ...deps, store: new PostgresStore(tracedPool, logger) }).map(({ stream, handler }) => ({ stream: stream.stream, durable: stream.consumer, filterSubject: stream.subjects, handler }));
+    const consumers = new NatsEventConsumer(natsUrl, logger, specs, { retryMs: 200, maxRetryMs: 500 });
+    try {
+      await publish("tenants", "TenantCreated", id, eventId(70), { tenantId: id, name: "Private Name" }, undefined, `00-${traceId}-${publishing}-01`);
+      consumers.start();
+      await logHas(id, 1);
+      await publish("markets", "MarketOpened", id, eventId(71), { marketId: "private-market", adminId: "private-admin" }, undefined, `00-${traceId}-${publishing}-01`);
+      await publish("markets", "MarketOpened", id, eventId(72), { marketId: "m-8" });
+      const log = await logHas(id, 3);
+      expect(JSON.stringify(log)).not.toContain(traceId);
+      expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 3, brokenAtSeq: null });
+      await nothingPending();
+    } finally {
+      await consumers.stop();
+      await tracedPool.end();
+      await tracing.stop();
+      await traces.close();
+    }
+
+    const spans = traces.spans();
+    const [created, opened, ...others] = spans.filter(({ kind }) => kind === "consumer");
+    expect(others).toEqual([]);
+    const work = (parent: typeof created) => spans.filter(({ parentSpanId }) => parentSpanId === parent?.spanId).map(({ name }) => name);
+    for (const span of [created, opened]) expect(span).toMatchObject({ traceId, parentSpanId: publishing, failed: false });
+    expect(work(opened)).toEqual([
+      "pool.connect",
+      "BEGIN",
+      "SELECT shared.tenant_registry",
+      "SELECT set_config",
+      "INSERT shared.inbox",
+      "SELECT pg_advisory_xact_lock",
+      "SELECT audit_entries",
+      "INSERT audit_entries",
+      "COMMIT",
+    ]);
+    // The tenant's schema is made in the same transaction, from the text of the migration files.
+    expect(work(created)).toEqual(expect.arrayContaining(["CREATE", "INSERT shared.tenant_registry", "INSERT audit_entries", "COMMIT"]));
+    expect(new Set(spans.map((span) => span.traceId))).toEqual(new Set([traceId]));
+    expect(traces.raw()).not.toMatch(/private|VALUES|WHERE|\$1/i);
   });
 
   it("stop after the event in hand and give the other fetched ones back, so the next instance need not wait for them", async () => {

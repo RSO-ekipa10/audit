@@ -29,16 +29,17 @@ function setup(options: { delayMs?: number; timeoutMs?: number; failAt?: keyof S
     closeServer: step("closeServer"),
     stopConsumers: step("stopConsumers"),
     closeDatabase: step("closeDatabase"),
+    stopTracing: step("stopTracing"),
   };
   const shutdown = createShutdown(steps, { logger, delayMs: options.delayMs ?? 0, ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }), exit: (code) => exits.push(code) });
   return { shutdown, calls, logger, exits };
 }
 
 describe("createShutdown", () => {
-  it("drains first, then stops the server, the consumers and the pool, in that order, and exits with 0", async () => {
+  it("drains first, then stops the server, the consumers, the pool and the tracing, in that order, and exits with 0", async () => {
     const { shutdown, calls, exits, logger } = setup();
     await shutdown("SIGTERM");
-    expect(calls).toEqual(["drain", "closeServer", "stopConsumers", "closeDatabase"]);
+    expect(calls).toEqual(["drain", "closeServer", "stopConsumers", "closeDatabase", "stopTracing"]);
     expect(exits).toEqual([0]);
     expect(logger.lines.map((line) => line.message)).toEqual(["Shutting down: the readiness probe now answers 503", "Stopped"]);
   });
@@ -50,7 +51,7 @@ describe("createShutdown", () => {
     expect(calls).toEqual(["drain"]);
     await vi.advanceTimersByTimeAsync(1);
     await done;
-    expect(calls).toEqual(["drain", "closeServer", "stopConsumers", "closeDatabase"]);
+    expect(calls).toEqual(["drain", "closeServer", "stopConsumers", "closeDatabase", "stopTracing"]);
     expect(exits).toEqual([0]);
   });
 
@@ -100,7 +101,7 @@ describe("registerShutdownSignals", () => {
     expect([signals.emit("SIGTERM"), signals.emit("SIGINT")]).toEqual([true, true]);
     await vi.advanceTimersByTimeAsync(4000);
 
-    expect(calls).toEqual(["drain", "closeServer", "stopConsumers", "closeDatabase"]);
+    expect(calls).toEqual(["drain", "closeServer", "stopConsumers", "closeDatabase", "stopTracing"]);
     expect(exits).toEqual([0]);
   });
 });

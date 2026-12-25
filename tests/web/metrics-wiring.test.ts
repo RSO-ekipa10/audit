@@ -27,8 +27,8 @@ describe("tenantOfRequest", () => {
 });
 
 describe("src/main.ts", () => {
-  it("labels the tenant with tenantOfRequest and hands the metrics to the application", () => {
-    expect(main).toContain("const metrics = createMetrics({ tenantOf: tenantOfRequest, pool: pool ?? undefined });");
+  it("labels the tenant with tenantOfRequest, reports the version and hands the metrics to the application", () => {
+    expect(main).toContain("const metrics = createMetrics({ tenantOf: tenantOfRequest, version: config.version, pool: pool ?? undefined });");
     expect(main).toMatch(/buildApp\(\{ logger, metrics, /);
   });
 

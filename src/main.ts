@@ -7,6 +7,9 @@ import { runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createMigrationPool, createPool } from "./adapters/postgres/postgres-store.js";
 import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { systemClock } from "./adapters/system.js";
+import { traceDatabase } from "./adapters/tracing/database.js";
+import { inSpan } from "./adapters/tracing/span.js";
+import { startTracing } from "./adapters/tracing/tracing.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import { createShutdown, registerShutdownSignals } from "./shutdown.js";
@@ -54,8 +57,9 @@ async function main(): Promise<void> {
     }
     throw error;
   }
-  const logger = createLogger(config.logLevel);
+  const logger = createLogger(config.logLevel, config.version);
   logger.info({ appEnv: config.appEnv }, "Starting audit");
+  const tracing = await startTracing({ service: "audit", version: config.version, endpoint: config.tracesEndpoint, tenantOf: tenantOfRequest, logger });
 
   // Adapters. Without a database (local only) the log stays in memory.
   let store: Store;
@@ -63,6 +67,7 @@ async function main(): Promise<void> {
   if (config.databaseUrl !== null) {
     pool = createPool(config.databaseUrl, config.databasePoolMax, config.databaseStatementTimeoutMs);
     pool.on("error", (error) => logger.error({ err: error }, "An idle database connection failed"));
+    traceDatabase(pool);
     await migrate(config.databaseUrl, logger);
     store = new PostgresStore(pool, logger);
   } else {
@@ -81,17 +86,23 @@ async function main(): Promise<void> {
           streamHandlers(deps).map(({ stream, handler }) => ({ stream: stream.stream, durable: stream.consumer, filterSubject: stream.subjects, handler })),
         );
 
-  const inboxPurge = new InboxPurge({ ...deps, keepMs: inboxKeepMs(config.streamMaxAgeDays) });
+  const inboxPurge = new InboxPurge({
+    ...deps,
+    // A trace of its own for each purge.
+    store: { purgeInbox: (olderThan) => inSpan("inbox-purge", {}, () => store.purgeInbox(olderThan)) },
+    keepMs: inboxKeepMs(config.streamMaxAgeDays),
+  });
 
   // True from the first SIGTERM on; the readiness probe reads it.
   let shuttingDown = false;
 
   // The pool's gauges come with a database; the memory store has no pool to report.
-  const metrics = createMetrics({ tenantOf: tenantOfRequest, pool: pool ?? undefined });
+  const metrics = createMetrics({ tenantOf: tenantOfRequest, version: config.version, pool: pool ?? undefined });
 
   const app = buildApp({
     logger,
     metrics,
+    tracing,
     isUnavailable: databaseUnavailable,
     load: config.load,
     auth: {
@@ -134,6 +145,7 @@ async function main(): Promise<void> {
       closeDatabase: async () => {
         await pool?.end();
       },
+      stopTracing: () => tracing.stop(),
     },
     { logger, delayMs: config.shutdownDelayMs, exit: (code) => process.exit(code) },
   );

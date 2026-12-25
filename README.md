@@ -109,6 +109,7 @@ only, the broker, and its own database.
 | `src/adapters/nats/`, `src/adapters/events/` | The durable consumers, and what becomes of a delivery: acknowledged, sent again after a wait, or terminated |
 | `src/adapters/inbox-purge.ts` | The hourly deletion of old inbox rows |
 | `src/adapters/metrics/` | The request metrics: the registry, the hook that counts every answer and the listener of `GET /metrics` |
+| `src/adapters/tracing/` | The spans of requests, events, statements and fetches, and where they are sent |
 | `src/web/` | The Fastify application: the token check (`auth.ts`, `signing-keys.ts`), the limit at the door (`load-shedding.ts`), problem details, the probes and the two audit routes |
 | `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
 | `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema |
@@ -134,6 +135,8 @@ only, the broker, and its own database.
 | `AUTH_ROLES_CLAIM`, `AUTH_TENANT_CLAIM` | Claim paths, default `realm_access.roles` (read for `platform-admin` only) and `organization` (exactly one organization; its group `/tenant-admin` or `/trader` in `organization.<alias>.groups` is the tenant role, token contract v2) |
 | `SHUTDOWN_DELAY_MS` | After SIGTERM, how long readiness answers 503 before the server closes; default 5000 (0 locally), at most 15000 |
 | `LOG_LEVEL` | `fatal` to `silent`, default `info` |
+| `SERVICE_VERSION` | The running version, in every log line (`version`), in the metric `service_info` and in the traces; default `unknown`. The image sets it itself, from its build argument `VERSION` (the commit) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Where the traces go, e.g. `http://tempo:4318`: the base address of a receiver of OTLP over HTTP. Without it none are sent (see "Traces") |
 
 A production start with a missing or malformed setting stops at once with a message that names every problem (never a
 value). In the cluster the Secret `audit-env` holds `DATABASE_URL`; the other settings are in the chart's ConfigMap.
@@ -155,6 +158,7 @@ reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](s
 | `http_request_duration_seconds` | histogram, prom-client's default buckets (5 ms to 10 s) | the same |
 | `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` (not in use) |
 | `db_pool_waiting_clients` | gauge | none |
+| `service_info` | gauge, always 1 | `version`: the commit that runs, or `unknown` |
 | `process_*`, `nodejs_*` | prom-client's default process metrics | |
 
 - **Where.** `GET /metrics` on `METRICS_PORT` (9464), a listener of its own that answers `404` to every other path.
@@ -177,7 +181,43 @@ reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](s
   `service.port`. With `networkPolicy.enabled`, only the namespace `networkPolicy.metrics.namespace` (`monitoring`)
   reaches the port. `podAnnotations` adds further annotations to the Pods and refuses the `prometheus.io/` ones.
 
-Only the HTTP API is counted here; the events the consumers record are not.
+Only the HTTP API is counted here; the events the consumers record are not, but the traces show each of them.
+
+## Traces
+
+A trace shows one request on its way through the services and where its time went. For audit it usually began in another
+service: the event of a deposit is recorded in the trace of that deposit. The service takes part with OpenTelemetry
+(ADR-072); the folder [`src/adapters/tracing`](src/adapters/tracing/tracing.ts) is the same in every Node service of the
+platform.
+
+| Span | Made for | Attributes besides the status |
+|---|---|---|
+| `GET /v1/audit` | each request, from its arrival to the end of its answer; `GET` alone when no route was found | `http.request.method`, `http.route`, `http.response.status_code`, `tenant.id` (of the checked token) |
+| `process si.chance.markets.MarketOpened.v1` | each delivery of an event, from the broker's hands to the acknowledgement; `process` alone for a message that is no event | `messaging.system`, `messaging.operation.name`, `messaging.operation.type`, `messaging.destination.name` (the subject), `messaging.message.id` (the event's) |
+| `INSERT audit_entries`, `SELECT set_config`, `COMMIT` | each statement: what it does and to which table, or which function it calls | `db.system.name`, `db.operation.name`, `db.collection.name` |
+| `pool.connect` | the wait for a connection of the pool; long ones mean that the pool is the bottleneck | `db.system.name` |
+| `GET identity` | each fetch of the signing keys | `http.request.method`, `server.address`, `server.port`, `http.response.status_code` |
+| `inbox-purge` | each purge, a trace of its own | none |
+
+- **Events.** The publishers send the `traceparent` of the request that wrote the event as a header of the message, and the
+  span hangs on the one that published it: the time between the two is the time the event waited. An event given back to
+  the broker has a failed span for each try, with `tenant_not_ready` when its tenant's log is still to come. A message
+  without the header is recorded like any other, without a span.
+- **An entry knows nothing of the trace.** Neither the row nor its hash holds it, so the chain is the same with traces and
+  without. From an entry to its trace the way is the log: the line "Recorded an event" has the event's id and `trace_id`.
+- **From the log to the trace.** Every line about a request, an event or a purge has `trace_id` and `span_id`.
+- **Where they go.** To `OTEL_EXPORTER_OTLP_ENDPOINT` with OTLP over HTTP, in batches every 2 s and beside the work. Without
+  it nothing is sent and the SDK is not loaded; the log lines still name the trace a request or an event came with.
+- **All are kept**, unless the `traceparent` says that its trace is not (the sampled flag). A verification has about six
+  spans for every 500 entries, since it reads each page in a transaction of its own.
+- **A store that is slow or gone** costs neither a request nor an event anything: at most 2048 spans wait, a batch is given
+  up after 5 s and the shutdown waits 2 s for the last one. The log has one line when it starts and one when it is over.
+- **What is left out.** No span has a statement or its values, anything of an event's data, a URL with its filters, a header
+  or a user id. A failed span has the code or the class of the error (`error.type`), never its message.
+- **No span** for the probes, for `/metrics` and for the wait for the next event.
+- **In the chart** the address is the value `tracing.endpoint`, empty by default and rendered as
+  `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. The NetworkPolicy limits only who comes in, so sending needs no rule here;
+  the store may need one that lets this namespace in.
 
 ## Run and test
 
@@ -196,13 +236,13 @@ helm lint helm -f helm/values-prod.yaml && helm template audit helm -f helm/valu
 The pipeline runs the integration tests on every pull request too.
 
 What [When something fails](#when-something-fails) promises is tested without Docker too: `tests/outages.test.ts` starts
-`src/main.ts` against small stand-ins for the identity provider, PostgreSQL and NATS (`tests/support`) that hang, go away
-and come back.
+`src/main.ts` against small stand-ins for the identity provider, PostgreSQL, NATS and the store for the traces
+(`tests/support`) that hang, go away and come back.
 
 Two things are checked by their text only. `tests/web/metrics-wiring.test.ts` reads the metrics lines of `src/main.ts`,
-which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port: the chart lints and
-renders without the scrape annotations, the port name or the NetworkPolicy rule, and nothing else would notice that
-Prometheus has stopped scraping.
+which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port and the address of the
+traces: the chart lints and renders without the scrape annotations, the port name, the NetworkPolicy rule or the address,
+and nothing else would notice that Prometheus has stopped scraping or that the traces go nowhere.
 
 **Run it end to end**, with no cluster and no identity provider. Start PostgreSQL and NATS, build the service and start
 it with every setting given, as in production; the key set address is the script's:

@@ -11,6 +11,8 @@
 //     or the body, which any caller can write.
 //   - A service with a database also reports its connection pool, read at every scrape: db_pool_connections (gauge,
 //     state "total" or "idle") and db_pool_waiting_clients (gauge).
+//   - service_info (gauge, always 1) says which version runs in its label version, so that a change in any other series
+//     can be set against a release.
 //   - GET /metrics has a listener of its own on METRICS_PORT (9464 by default). The API port never serves it, so the
 //     gateway has nothing to route there. The listener closes with the service.
 //   - The chart names the container port "metrics", writes the Pod annotations prometheus.io/scrape, /port and /path,
@@ -34,6 +36,8 @@ export interface MetricsOptions {
    * names no tenant. It may read only what the service's own token check left on the request.
    */
   tenantOf: (request: FastifyRequest) => string | null | undefined;
+  /** The running version of the service (SERVICE_VERSION). */
+  version: string;
   /** The service's database pool (a pg.Pool has these counts); a service without a database leaves it out. */
   pool?: { readonly totalCount: number; readonly idleCount: number; readonly waitingCount: number };
 }
@@ -63,8 +67,8 @@ const LABEL_NAMES = ["method", "route", "status_code", "tenant"] as const;
 const CLOSE_GRACE_MS = 1000;
 
 /**
- * A registry with the process metrics, the two request metrics and, given a pool, its two gauges; and the hook that
- * records the requests.
+ * A registry with the process metrics, the two request metrics, the version and, given a pool, its two gauges; and the
+ * hook that records the requests.
  */
 export function createMetrics(options: MetricsOptions): Metrics {
   const registry = new Registry();
@@ -81,6 +85,13 @@ export function createMetrics(options: MetricsOptions): Metrics {
     labelNames: LABEL_NAMES,
     registers: [registry],
   });
+
+  new Gauge({
+    name: "service_info",
+    help: "Always 1; the label is the running version of the service.",
+    labelNames: ["version"],
+    registers: [registry],
+  }).set({ version: options.version }, 1);
 
   // Read when Prometheus asks, not on a timer: the counts are the pool's own and always current.
   const { pool } = options;

@@ -1,7 +1,6 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { Writable } from "node:stream";
 import { errors } from "jose";
 import type { JWTVerifyGetKey } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -121,10 +120,9 @@ describe("the resolver of production (signingKeys against a local key server)", 
 
   /** A fresh application over a fresh resolver, since a resolver keeps the key set it fetched. */
   async function appOver(getKey: JWTVerifyGetKey) {
-    const sink = new Writable({ write: (_chunk, _encoding, callback) => callback() });
     const auth = { issuer: ISSUER, audience: AUDIENCE, getKey, rolesClaim: "realm_access.roles", tenantClaim: "organization" };
     const app = buildApp({
-      logger: createLogger("silent", sink),
+      logger: createLogger("silent", "test"),
       auth,
       health: { ping: () => Promise.resolve(), isDraining: () => false },
       useCases: createCore().useCases,

@@ -14,7 +14,7 @@ let metrics: Metrics;
 let h: Awaited<ReturnType<typeof createHarness>>;
 
 beforeAll(async () => {
-  metrics = createMetrics({ tenantOf: tenantOfRequest });
+  metrics = createMetrics({ tenantOf: tenantOfRequest, version: "test" });
   h = await createHarness({ metrics });
   // Without their TenantCreated the audit routes answer 503.
   await h.record(tenantCreated(TENANT_A, 1));

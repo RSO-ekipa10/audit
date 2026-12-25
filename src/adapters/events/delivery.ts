@@ -1,6 +1,8 @@
 import { parseReceivedEvent } from "../../domain/envelope.js";
 import { TenantNotReady } from "../../usecases/errors.js";
 import type { ConsumedEventHandler, Logger } from "../../usecases/ports.js";
+import { processInTrace } from "../tracing/consumed.js";
+import type { Handling } from "../tracing/consumed.js";
 
 // One message from the broker, whatever the broker: parse it, hand it to the use case, and acknowledge only once the use
 // case is done, i.e. its transaction committed. Nothing gets lost that way: a crash between the commit and the ack means a
@@ -10,6 +12,8 @@ import type { ConsumedEventHandler, Logger } from "../../usecases/ports.js";
 export interface Delivery {
   data: Uint8Array;
   subject: string;
+  /** The header of that name; null without one. */
+  traceparent: string | null;
   /** 1 on the first delivery. */
   deliveryCount: number;
   ack(): void;
@@ -26,25 +30,38 @@ export const RETRY_MAX_MS = 30_000;
 /** The wait before the next delivery after the n-th failed one: 1 s, 2 s, 4 s ... at most 30 s. */
 export const retryDelayMs = (deliveryCount: number): number => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(Math.max(deliveryCount - 1, 0), 10));
 
-// Only the subject and the reason are logged, never the body: it is no valid event and could hold anything.
-function drop(delivery: Delivery, logger: Logger, why: string): DeliveryResult {
-  logger.error({ subject: delivery.subject }, `${why}; dropping it`);
-  delivery.term(why);
-  return "dropped";
+/** What the trace says of a message that was dropped. */
+class NotAnEvent extends Error {
+  readonly code = "not_an_event";
 }
 
-export async function handleDelivery(delivery: Delivery, handler: ConsumedEventHandler, logger: Logger): Promise<DeliveryResult> {
+/** Everything about one delivery is in the trace that the message names, its log lines and acknowledgement included. */
+export function handleDelivery(delivery: Delivery, handler: ConsumedEventHandler, logger: Logger): Promise<DeliveryResult> {
+  return processInTrace(delivery, (handling) => settle(delivery, handler, logger, handling));
+}
+
+async function settle(delivery: Delivery, handler: ConsumedEventHandler, logger: Logger, handling: Handling): Promise<DeliveryResult> {
+  // Only the subject and the reason are logged, never the body: it is no valid event and could hold anything.
+  const drop = (why: string): DeliveryResult => {
+    handling.failed(new NotAnEvent(why));
+    logger.error({ subject: delivery.subject }, `${why}; dropping it`);
+    delivery.term(why);
+    return "dropped";
+  };
+
   let json: unknown;
   try {
     json = JSON.parse(new TextDecoder().decode(delivery.data));
   } catch {
-    return drop(delivery, logger, "A consumed message is no JSON");
+    return drop("A consumed message is no JSON");
   }
   const event = parseReceivedEvent(json);
-  if (event === null) return drop(delivery, logger, "A consumed message is no CloudEvent with an id, a type, a source, a tenant and storable text");
+  if (event === null) return drop("A consumed message is no CloudEvent with an id, a type, a source, a tenant and storable text");
+  handling.event(event);
   try {
     await handler(event);
   } catch (error) {
+    handling.failed(error);
     // Never given up: the event records something that happened. A tenant whose TenantCreated is still to come and a
     // database outage both pass, and the messages behind it go on meanwhile.
     const fields = { eventId: event.id, subject: delivery.subject, deliveryCount: delivery.deliveryCount };

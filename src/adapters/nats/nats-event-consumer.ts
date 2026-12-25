@@ -126,6 +126,8 @@ export class NatsEventConsumer {
             const delivery = {
               data: message.data,
               subject: message.subject,
+              // The client says "" for a header that is not there.
+              traceparent: message.headers?.get("traceparent") || null,
               deliveryCount: message.info.deliveryCount,
               ack: () => message.ack(),
               nak: (delayMs?: number) => message.nak(delayMs),

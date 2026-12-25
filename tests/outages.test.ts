@@ -9,6 +9,7 @@ import { FakePostgres } from "./support/fake-postgres.js";
 import { TENANT_A, cloudEvent, eventId, tenantCreated } from "./support/harness.js";
 import { ownPorts } from "./support/ports.js";
 import { AUDIENCE, ISSUER, createTestKeys } from "./support/tokens.js";
+import { startTraceStore } from "./support/traces.js";
 
 // src/main.ts as it runs, while what it depends on fails: what the modules do is tested next to them, and here that the
 // service really uses them, with the settings it was given. No Docker: the identity provider, the database and the
@@ -29,14 +30,14 @@ vi.mock("../src/adapters/postgres/migrate.js", async (original) => ({
 const log = vi.hoisted((): string[] => []);
 vi.mock("../src/logger.js", async (original) => {
   const { createLogger } = await original<typeof LoggerModule>();
-  return { createLogger: () => createLogger("info", { write: (line) => void log.push(line) }) };
+  return { createLogger: (_level: string, version: string) => createLogger("info", version, { write: (line) => void log.push(line) }) };
 });
 
 // A busy machine, not the service, decides how long these take; only a test that hangs gets this far.
 const PATIENT = { timeout: 15_000, interval: 10 };
 vi.setConfig({ testTimeout: 60_000 });
 
-const EVERY_SETTING = ["DATABASE_URL", "DATABASE_POOL_MAX", "DATABASE_STATEMENT_TIMEOUT_MS", "NATS_URL", "STREAM_MAX_AGE_DAYS", "MAX_REQUESTS_IN_FLIGHT", "MAX_REQUESTS_IN_FLIGHT_PER_TENANT", "SHUTDOWN_DELAY_MS"];
+const EVERY_SETTING = ["DATABASE_URL", "DATABASE_POOL_MAX", "DATABASE_STATEMENT_TIMEOUT_MS", "NATS_URL", "STREAM_MAX_AGE_DAYS", "MAX_REQUESTS_IN_FLIGHT", "MAX_REQUESTS_IN_FLIGHT_PER_TENANT", "SHUTDOWN_DELAY_MS", "OTEL_EXPORTER_OTLP_ENDPOINT"];
 const HOUR = 3_600_000;
 
 type Answer = (request: IncomingMessage, response: ServerResponse) => void;
@@ -242,6 +243,43 @@ describe("the running service while what it depends on fails", () => {
     await nats.down();
     expect(await ask("/v1/audit")).toMatchObject({ status: 200, events: [eventId(2), eventId(1)] });
     await stop();
+  });
+
+  it("sends the traces of requests, events and the inbox purge to OTEL_EXPORTER_OTLP_ENDPOINT, the last ones as it stops", async () => {
+    const [identity, { url }, nats, traces] = [await keyServer(), await database("well"), broker(), await startTraceStore()];
+    cleanups.push(() => traces.close());
+    const { ask, stop } = await start({ AUTH_JWKS_URL: identity.url, DATABASE_URL: url, NATS_URL: await nats.up(), OTEL_EXPORTER_OTLP_ENDPOINT: traces.url, SERVICE_VERSION: "c0ffee" });
+    const [trace, publisher] = ["0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331"];
+    nats.publish("MARKETS", `chance.markets.MarketOpened.${TENANT_A}`, cloudEvent({ id: eventId(2) }), { traceparent: `00-${trace}-${publisher}-01` });
+    await eventually(() => expect(nats.verdicts.length).toBeGreaterThan(0));
+    await ask("/v1/audit");
+    await stop();
+
+    /** The first span of that name, and the names of those below it. */
+    const work = (name: string) => {
+      const span = traces.spans().find((one) => one.name === name);
+      return { ...span, below: traces.spans().filter(({ parentSpanId }) => parentSpanId === span?.spanId).map((one) => one.name) };
+    };
+    expect(work("process si.chance.markets.MarketOpened.v1")).toMatchObject({ traceId: trace, parentSpanId: publisher, below: expect.arrayContaining(["pool.connect", "BEGIN"]) });
+    // The signing keys, for the first token, then the database.
+    expect(work("GET /v1/audit").below).toEqual(expect.arrayContaining(["GET 127.0.0.1", "pool.connect", "BEGIN"]));
+    expect(work("inbox-purge")).toMatchObject({ parentSpanId: null, below: expect.arrayContaining(["DELETE shared.inbox"]) });
+    expect(traces.resources()).toContainEqual(expect.objectContaining({ "service.name": "audit", "service.version": "c0ffee" }));
+    expect(logged(trace).length).toBeGreaterThan(0);
+  });
+
+  it("goes on, and ends in time, while the store for its traces takes everything and says nothing", async () => {
+    const [identity, nats, traces] = [await keyServer(), broker(), await startTraceStore()];
+    cleanups.push(() => traces.close());
+    traces.behave("hang");
+    const { ask, stop } = await start({ AUTH_JWKS_URL: identity.url, NATS_URL: await nats.up(), OTEL_EXPORTER_OTLP_ENDPOINT: traces.url });
+    const traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    nats.publish("TENANTS", `chance.tenants.TenantCreated.${TENANT_A}`, tenantCreated(TENANT_A), { traceparent });
+    await eventually(async () => expect(await ask("/v1/audit")).toMatchObject({ status: 200, events: [eventId(1)] }));
+
+    const at = performance.now();
+    await stop();
+    expect(performance.now() - at).toBeLessThan(5000);
   });
 
   it("serves on after SIGTERM while readiness says no, ignores a second one, then lets go of everything and exits with 0", async () => {
