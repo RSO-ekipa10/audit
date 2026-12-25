@@ -8,6 +8,7 @@
     "replicaCount",
     "service",
     "metrics",
+    "tracing",
     "existingSecret",
     "env",
     "resources",
@@ -81,6 +82,20 @@
         }
       }
     },
+    "tracing": {
+      "type": "object",
+      "description": "The base address the traces are sent to with OTLP over HTTP, without /v1/traces, a query or credentials (it ends up in the ConfigMap); empty sends none.",
+      "additionalProperties": false,
+      "required": [
+        "endpoint"
+      ],
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^(https?://[^\\s@?#]+)?$"
+        }
+      }
+    },
     "podAnnotations": {
       "type": "object",
       "description": "Extra Pod annotations. The prometheus.io/* ones come from metrics.port; a second copy here would be a duplicate key.",
@@ -99,14 +114,16 @@
     },
     "env": {
       "type": "object",
-      "description": "Non-secret settings only; secrets belong in the Secret named by existingSecret, and the two ports have values of their own.",
+      "description": "Non-secret settings only. Secrets belong in the Secret named by existingSecret, the two ports and the address of the traces have values of their own, and the image itself says which version it is.",
       "propertyNames": {
         "pattern": "^[A-Z][A-Z0-9_]*$",
         "not": {
           "enum": [
             "DATABASE_URL",
             "PORT",
-            "METRICS_PORT"
+            "METRICS_PORT",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "SERVICE_VERSION"
           ]
         }
       },

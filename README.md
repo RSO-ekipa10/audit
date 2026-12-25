@@ -215,6 +215,9 @@ platform.
 - **What is left out.** No span has a statement or its values, anything of an event's data, a URL with its filters, a header
   or a user id. A failed span has the code or the class of the error (`error.type`), never its message.
 - **No span** for the probes, for `/metrics` and for the wait for the next event.
+- **In the chart** the address is the value `tracing.endpoint`, empty by default and rendered as
+  `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. The NetworkPolicy limits only who comes in, so sending needs no rule here;
+  the store may need one that lets this namespace in.
 
 ## Run and test
 
@@ -237,9 +240,9 @@ What [When something fails](#when-something-fails) promises is tested without Do
 (`tests/support`) that hang, go away and come back.
 
 Two things are checked by their text only. `tests/web/metrics-wiring.test.ts` reads the metrics lines of `src/main.ts`,
-which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port: the chart lints and
-renders without the scrape annotations, the port name or the NetworkPolicy rule, and nothing else would notice that
-Prometheus has stopped scraping.
+which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port and the address of the
+traces: the chart lints and renders without the scrape annotations, the port name, the NetworkPolicy rule or the address,
+and nothing else would notice that Prometheus has stopped scraping or that the traces go nowhere.
 
 **Run it end to end**, with no cluster and no identity provider. Start PostgreSQL and NATS, build the service and start
 it with every setting given, as in production; the key set address is the script's:

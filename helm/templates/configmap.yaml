@@ -10,6 +10,9 @@ metadata:
 data:
   PORT: {{ .Values.service.port | quote }}
   METRICS_PORT: {{ .Values.metrics.port | quote }}
+  {{- with .Values.tracing.endpoint }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ . | quote }}
+  {{- end }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

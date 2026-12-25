@@ -22,6 +22,11 @@ service:
 metrics:
   port: 9464
 
+# Where the traces go: the base address of a receiver of OTLP over HTTP, e.g. http://tempo.monitoring:4318. Rendered as
+# OTEL_EXPORTER_OTLP_ENDPOINT; empty, the service sends none.
+tracing:
+  endpoint: ""
+
 # Extra Pod annotations. The prometheus.io/* ones are the chart's own (from metrics.port) and are refused here.
 podAnnotations: {}
 
