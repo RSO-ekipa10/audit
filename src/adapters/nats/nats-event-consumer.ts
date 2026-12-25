@@ -1,5 +1,5 @@
 import { AckPolicy, DeliverPolicy, JetStreamApiCodes, JetStreamApiError, jetstream, jetstreamManager } from "@nats-io/jetstream";
-import type { ConsumerMessages } from "@nats-io/jetstream";
+import type { ConsumerMessages, JsMsg } from "@nats-io/jetstream";
 import { connect, deadline, nanos } from "@nats-io/transport-node";
 import type { NatsConnection } from "@nats-io/transport-node";
 import type { ConsumedEventHandler, Logger } from "../../usecases/ports.js";
@@ -26,6 +26,19 @@ export const ACK_WAIT_MS = 60_000;
 // a connection, and for ever for the end of a drain.
 const CONNECTION_WAIT_MS = 3000;
 const CLOSE_WAIT_MS = 2000;
+
+/**
+ * A header of a message; null without one. The client reads the headers only when they are asked for, and throws over a
+ * name that none may have. The event is as good as any other, and an error here would end the loop: the message would
+ * come again for ever and hold up those behind it.
+ */
+function header(message: JsMsg, name: string): string | null {
+  try {
+    return message.headers?.get(name) || null;
+  } catch {
+    return null;
+  }
+}
 
 const streamMissing = (error: unknown): boolean => error instanceof JetStreamApiError && error.apiError().err_code === JetStreamApiCodes.StreamNotFound;
 
@@ -126,8 +139,7 @@ export class NatsEventConsumer {
             const delivery = {
               data: message.data,
               subject: message.subject,
-              // The client says "" for a header that is not there.
-              traceparent: message.headers?.get("traceparent") || null,
+              traceparent: header(message, "traceparent"),
               deliveryCount: message.info.deliveryCount,
               ack: () => message.ack(),
               nak: (delayMs?: number) => message.nak(delayMs),

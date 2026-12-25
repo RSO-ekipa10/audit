@@ -83,6 +83,16 @@ describe("the durable consumers", () => {
     await eventually(() => expect(broker.verdicts.map(({ kind, delayMs }) => [kind, delayMs])).toEqual([["-NAK", 1000], ["-NAK", 2000], ["-NAK", 4000], ["+ACK", null]]));
   });
 
+  it("handle an event whose headers cannot be read like one without any, and go on with the next", async () => {
+    broker.publish("MARKETS", "chance.markets.Event.1", cloudEvent({ id: eventId(1) }), { "Trace Id": "1", traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" });
+    publish(2);
+    consume(await broker.up());
+
+    await eventually(() => expect(broker.verdicts.map(({ kind }) => kind)).toEqual(["+ACK", "+ACK"]));
+    expect(recorded).toEqual([eventId(1), eventId(2)]);
+    expect(warnings()).toEqual([]);
+  });
+
   it("do not wait for each other: with one stream missing the rest is read, and that one as soon as it exists", async () => {
     publish(1);
     consume(await broker.up(), [{ ...TRADING, handler: record }, { ...MARKETS, handler: record }]);
