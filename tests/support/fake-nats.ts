@@ -58,6 +58,8 @@ export class FakeNats {
   silent = false;
   /** Set, it refuses whoever connects, like one that does not know its users yet. */
   refusing = false;
+  /** Set, it answers with this to whoever wants to make or change a consumer. */
+  creationError: { code: number; err_code: number; description: string } | null = null;
   /** Called with the subject of each request, before its answer. */
   onRequest: (subject: string) => void = () => undefined;
   private readonly streams = new Map<string, Stream>();
@@ -165,6 +167,10 @@ export class FakeNats {
     const stream = this.streams.get(streamName);
     if (stream === undefined) {
       say(missing("stream"));
+      return;
+    }
+    if (action === "CREATE" && this.creationError !== null) {
+      say({ error: this.creationError });
       return;
     }
     if (action === "CREATE" && !stream.consumers.has(name)) {

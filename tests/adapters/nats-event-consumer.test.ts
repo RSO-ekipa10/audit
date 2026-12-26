@@ -106,6 +106,50 @@ describe("the durable consumers", () => {
     await eventually(() => expect(recorded).toEqual([eventId(1), eventId(2)]));
   });
 
+  it("tell which of them the broker refuses, until it takes them", async () => {
+    broker.addStream("TRADING");
+    broker.creationError = { code: 400, err_code: 10_148, description: "consumer already exists" };
+    const consumer = consume(await broker.up(), [{ ...MARKETS, handler: record }, { ...TRADING, handler: record }]);
+    await eventually(() => expect(consumer.refused()).toEqual(["audit-markets", "audit-trading"]));
+
+    broker.creationError = null;
+    publish(1);
+    await eventually(() => expect(recorded).toEqual([eventId(1)]));
+    await eventually(() => expect(consumer.refused()).toEqual([]));
+  });
+
+  it("do not call it a refusal when the broker is away or busy, a stream is missing, or they have read before", async () => {
+    const url = await broker.up();
+    await broker.down();
+    const consumer = consume(url, [{ ...MARKETS, handler: record }, { ...TRADING, handler: record }]);
+    await eventually(() => expect(warnings().length).toBeGreaterThan(2));
+    expect(consumer.refused()).toEqual([]);
+
+    broker.creationError = { code: 503, err_code: 10_008, description: "JetStream system temporarily unavailable" };
+    await broker.up();
+    const tries = () => warnings().filter(({ fields }) => "stream" in fields && fields.stream === "MARKETS").length;
+    const before = tries();
+    await eventually(() => expect(tries()).toBeGreaterThan(before + 2));
+    await eventually(() => expect(warnings().some(({ message }) => message?.includes("does not exist yet"))).toBe(true));
+    expect(consumer.refused()).toEqual([]);
+
+    broker.creationError = null;
+    publish(1);
+    await eventually(() => expect(recorded).toEqual([eventId(1)]));
+    // Refused as a client, they begin anew, with their consumers too.
+    await broker.down();
+    broker.refusing = true;
+    broker.creationError = { code: 400, err_code: 10_148, description: "consumer already exists" };
+    const read = tries();
+    await broker.up();
+    await eventually(() => expect(tries()).toBeGreaterThan(read));
+    let asked = 0;
+    broker.onRequest = (subject) => void (asked += subject.includes("CREATE.MARKETS") ? 1 : 0);
+    broker.refusing = false;
+    await eventually(() => expect(asked).toBeGreaterThan(2));
+    expect(consumer.refused()).toEqual([]);
+  });
+
   it("keep trying a broker that is not there, with waits that double up to a limit, and read on once it is", async () => {
     const url = await broker.up();
     await broker.down();
