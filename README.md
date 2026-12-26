@@ -65,8 +65,13 @@ through again 30 s, 2 min and 10 min after the start (`src/adapters/postgres/sch
 schema is gone gets no new one: an empty log verifies as valid, and the loss would never show. An error in the service's
 log names the schema to restore, and the tenant's events wait on the broker.
 
-Several Pods may run: the advisory lock lines up a tenant's appends, and the inbox and the unique event id keep every
-event to one entry.
+Two Pods may run. They share the four consumers: the broker hands each message to one of them, and to the other when the
+first is gone or silent for a minute. The inbox and the unique event id keep every event to one entry, also when both
+Pods have it in hand, and the advisory lock lines up a tenant's appends, so its chain stays one line.
+
+`seq` is the order in which audit recorded the events, not always the one they were published in. Each stream has a
+consumer of its own, an event may have to wait for its tenant's log, and with two Pods neighbours in one stream may change
+places. `occurred_at` keeps each event's own time.
 
 The inbox forgets an event a day after its stream has: once an hour the rows older than `STREAM_MAX_AGE_DAYS` plus a day
 are deleted (`src/adapters/inbox-purge.ts`), in batches. Sooner would be wrong, since a durable consumer that has to be

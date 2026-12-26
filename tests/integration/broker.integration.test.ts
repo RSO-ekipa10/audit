@@ -1,3 +1,4 @@
+import { setTimeout as pause } from "node:timers/promises";
 import { jetstream, jetstreamManager } from "@nats-io/jetstream";
 import type { JetStreamManager } from "@nats-io/jetstream";
 import { connect, headers } from "@nats-io/transport-node";
@@ -21,6 +22,7 @@ import type { ConsumedStream } from "../../src/domain/streams.js";
 import { createUseCases } from "../../src/usecases/application.js";
 import type { UseCaseDeps } from "../../src/usecases/ports.js";
 import { streamHandlers } from "../../src/usecases/record-event.js";
+import type { StreamHandler } from "../../src/usecases/record-event.js";
 import { RecordingLogger, eventId } from "../support/harness.js";
 import { startTraceStore } from "../support/traces.js";
 
@@ -61,11 +63,36 @@ afterAll(async () => {
 });
 
 /** The consumers as main.ts wires them, with short waits between attempts. */
-function startConsumers(): NatsEventConsumer {
-  const specs = streamHandlers(deps).map(({ stream, handler }) => ({ stream: stream.stream, durable: stream.consumer, filterSubject: stream.subjects, handler }));
+function startConsumers(handlers: StreamHandler[] = streamHandlers(deps)): NatsEventConsumer {
+  const specs = handlers.map(({ stream, handler }) => ({ stream: stream.stream, durable: stream.consumer, filterSubject: stream.subjects, handler }));
   const consumers = new NatsEventConsumer(natsUrl, logger, specs, { retryMs: 200, maxRetryMs: 500 });
   consumers.start();
   return consumers;
+}
+
+/** A Pod with its own connections to the database and the broker. Every event takes it a while, so the other gets some too. */
+function startPod() {
+  const handled = new Map(CONSUMED_STREAMS.map(({ consumer }) => [consumer, 0]));
+  const ownPool = createPool(postgres.getConnectionUri(), 5);
+  const handlers = streamHandlers({ ...deps, store: new PostgresStore(ownPool, logger) });
+  const consumers = startConsumers(
+    handlers.map(({ stream, handler }) => ({
+      stream,
+      handler: async (event) => {
+        handled.set(stream.consumer, (handled.get(stream.consumer) ?? 0) + 1);
+        await pause(20);
+        await handler(event);
+      },
+    })),
+  );
+  return {
+    /** Deliveries per durable consumer. */
+    handled,
+    stop: async () => {
+      await consumers.stop();
+      await ownPool.end();
+    },
+  };
 }
 
 /** Runs the work beside running consumers and stops them afterwards, as a shutdown does. */
@@ -223,11 +250,9 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     const tracing = await startTracing({ service: "audit", version: "test", endpoint: traces.url, tenantOf: () => null, logger });
     const tracedPool = createPool(postgres.getConnectionUri(), 2);
     traceDatabase(tracedPool);
-    const specs = streamHandlers({ ...deps, store: new PostgresStore(tracedPool, logger) }).map(({ stream, handler }) => ({ stream: stream.stream, durable: stream.consumer, filterSubject: stream.subjects, handler }));
-    const consumers = new NatsEventConsumer(natsUrl, logger, specs, { retryMs: 200, maxRetryMs: 500 });
+    await publish("tenants", "TenantCreated", id, eventId(70), { tenantId: id, name: "Private Name" }, undefined, `00-${traceId}-${publishing}-01`);
+    const consumers = startConsumers(streamHandlers({ ...deps, store: new PostgresStore(tracedPool, logger) }));
     try {
-      await publish("tenants", "TenantCreated", id, eventId(70), { tenantId: id, name: "Private Name" }, undefined, `00-${traceId}-${publishing}-01`);
-      consumers.start();
       await logHas(id, 1);
       await publish("markets", "MarketOpened", id, eventId(71), { marketId: "private-market", adminId: "private-admin" }, undefined, `00-${traceId}-${publishing}-01`);
       await publish("markets", "MarketOpened", id, eventId(72), { marketId: "m-8" });
@@ -321,6 +346,55 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     });
     expect(linesSince(mark, "error")).toHaveLength(3);
     expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 2, brokenAtSeq: null });
+  });
+
+  it("share the events between two Pods, record each once and keep the chain of every tenant whole", async () => {
+    const ids = [tenant(11), tenant(12)];
+    const recorded = new Map<string, string[]>();
+    for (const [n, id] of ids.entries()) {
+      await publishTenantCreated(id, 200 + n);
+      recorded.set(id, [eventId(200 + n)]);
+    }
+    await whileConsuming(async () => {
+      for (const id of ids) await logHas(id, 1);
+      await nothingPending();
+    });
+
+    const mark = logger.lines.length;
+    const pods = [startPod(), startPod()];
+    try {
+      // Both ask before there is anything, so the broker has two to hand the messages to.
+      await settles(async () => {
+        for (const { stream, consumer } of CONSUMED_STREAMS) expect((await manager.consumers.info(stream, consumer)).num_waiting, consumer).toBeGreaterThanOrEqual(2);
+      });
+      const events = [["tenants", "MemberJoined"], ["payments", "DepositSucceeded"], ["markets", "MarketOpened"], ["trading", "TradeExecuted"]] as const;
+      let n = 210;
+      for (const round of [1, 2, 3, 4, 5, 6]) {
+        for (const [service, name] of events) {
+          for (const id of ids) {
+            n += 1;
+            recorded.get(id)?.push(eventId(n));
+            // In one round twice in a row, so that both Pods have the same event in hand.
+            for (let copy = 0; copy < (round === 3 ? 2 : 1); copy += 1) await publish(service, name, id, eventId(n), { userId: "user-1" });
+          }
+        }
+      }
+      for (const id of ids) {
+        const log = await logHas(id, 25);
+        expect(log.map((entry) => entry.eventId).sort()).toEqual(recorded.get(id));
+        expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 25, brokenAtSeq: null });
+      }
+      await nothingPending();
+    } finally {
+      await Promise.all(pods.map((pod) => pod.stop()));
+    }
+
+    const deliveries = CONSUMED_STREAMS.map(({ consumer }) => pods.map(({ handled }) => handled.get(consumer) ?? 0));
+    for (const ofConsumer of deliveries) expect(Math.min(...ofConsumer), JSON.stringify(deliveries)).toBeGreaterThan(0);
+    // 48 events, 8 of them twice, and nothing came again: without the lock two appends want the same seq, and one fails.
+    expect(deliveries.flat().reduce((sum, count) => sum + count)).toBe(56);
+    expect(linesSince(mark, "info").filter((line) => line.message?.startsWith("This consumer handled an event with this id before"))).toHaveLength(8);
+    expect([...linesSince(mark, "warn"), ...linesSince(mark, "error")]).toEqual([]);
   });
 
   it("record the events of the others while more than a thousand of one tenant wait for its log", async () => {
