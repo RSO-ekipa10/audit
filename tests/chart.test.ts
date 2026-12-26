@@ -213,3 +213,41 @@ describe("values.schema.json", () => {
     for (const key of ["checksum/app-env", "example.org/prometheus.io/port", "team.example/owner"]) expect(refused.test(key), key).toBe(false);
   });
 });
+
+describe("the canary", () => {
+  const canary = chart("templates/canary.yaml");
+  const helpers = chart("templates/_helpers.tpl");
+  const helper = (called: string): string => helpers.split(`{{- define "audit.${called}" -}}\n`)[1]?.split("\n{{- end -}}")[0] ?? "";
+
+  it("is off unless the repository deployments turns it on, since only Argo CD removes it again", () => {
+    expect(parse(chart("values.yaml"))).toMatchObject({ canary: { enabled: false, seconds: 60 } });
+    expect(parse(chart("values-prod.yaml"))).not.toHaveProperty("canary");
+  });
+
+  it("comes before everything else of the version, its ConfigMaps first, and goes when the version is in", () => {
+    expect(helper("canaryHook")).toContain("argocd.argoproj.io/hook: Sync\n");
+    expect(helper("canaryHook")).toContain("argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded");
+    expect(canary).toContain('set $map.metadata "annotations" (include "audit.canaryHook" "-2" | fromYaml)');
+    expect(canary).toContain('set $deployment.metadata "annotations" (include "audit.canaryHook" "-1" | fromYaml)');
+  });
+
+  it("gets requests through the Service, but is no Pod of the Deployment", () => {
+    expect(canary).toContain('set $deployment.spec.selector.matchLabels "track" "canary"');
+    expect(canary).toContain('set $deployment.spec.template.metadata.labels "track" "canary"');
+    expect(helper("selectorLabels")).not.toBe("");
+    expect(helper("selectorLabels")).not.toContain("track");
+  });
+
+  it("is judged by what the smoke test after the deploy asks", () => {
+    expect(helper("smokeTest")).toContain("HTTP/1.1 401");
+    for (const template of [canary, chart("templates/tests/smoke-test.yaml")]) expect(template).toContain('include "audit.smokeTest" .');
+  });
+
+  it("leaves the Pod beside it its database connections", () => {
+    expect(canary).toContain('set $map.data "DATABASE_POOL_MAX" "2"');
+  });
+
+  it("is not made with KEDA, whose second Pod needs the connections", () => {
+    expect(canary.split("\n")[0]).toBe("{{- if and .Values.canary.enabled (not .Values.keda.enabled) }}");
+  });
+});

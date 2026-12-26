@@ -6,6 +6,7 @@
   "required": [
     "image",
     "replicaCount",
+    "canary",
     "keda",
     "service",
     "metrics",
@@ -53,6 +54,25 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 5
+    },
+    "canary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "seconds"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "seconds": {
+          "type": "integer",
+          "description": "A whole sync has seven minutes: a second canary when the first fails, and the update of the Deployment.",
+          "minimum": 10,
+          "maximum": 120
+        }
+      }
     },
     "keda": {
       "type": "object",

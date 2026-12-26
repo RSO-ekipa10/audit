@@ -14,6 +14,13 @@ image:
 # while keda.enabled is true.
 replicaCount: 1
 
+# An update begins with one Pod of the new version that gets a share of the requests for this many seconds, while a judge beside
+# it repeats the smoke test and counts the errors (templates/canary.yaml). Only with Argo CD, which makes and removes it: Helm alone would leave
+# it there. The repository deployments turns it on. With keda.enabled there is none.
+canary:
+  enabled: false
+  seconds: 60
+
 # A second Pod while events wait (README.md, "Scaling on the backlog"). Only for a cluster with KEDA: without it the kind
 # ScaledObject is unknown and the whole sync fails.
 keda:
@@ -87,7 +94,7 @@ env:
 
 resources:
   requests:
-    cpu: 50m
+    cpu: 25m # under 10m in use in AKS; the reservations decide how many nodes there are
     memory: 96Mi
   limits:
     memory: 256Mi
@@ -118,6 +125,6 @@ networkPolicy:
   metrics:
     namespace: monitoring
 
-# Smoke test of every deploy: asks the readiness endpoint through the Service.
+# Smoke test of every deploy, through the Service: the service is ready, and its API refuses a request without a token.
 smokeTest:
   image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
