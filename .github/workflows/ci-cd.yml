@@ -34,9 +34,8 @@ jobs:
     permissions:
       contents: read
       id-token: write # not used here, but GitHub refuses the call without it: another job of the shared workflow asks
-    # Pin to the commit SHA of a release tag once the services move off main:
-    #   uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@<40-character SHA> # <tag>
-    uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@main
+    # The commit of a release tag; Dependabot proposes the next one.
+    uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@5afc15f5f775dad7b16399236567b810cc0c4645 # v1.9.1
     with:
       service: audit # also the Helm release name and the prefix of the Secret audit-env
       release: true # into the repository deployments, from where Argo CD takes it
