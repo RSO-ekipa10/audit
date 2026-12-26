@@ -226,7 +226,8 @@ platform.
   the broker has a failed span for each try, with `tenant_not_ready` when its tenant's log is still to come. A message
   without the header is recorded like any other, without a span.
 - **An entry knows nothing of the trace.** Neither the row nor its hash holds it, so the chain is the same with traces and
-  without. From an entry to its trace the way is the log: the line "Recorded an event" has the event's id and `trace_id`.
+  without. From an entry to its trace the way is the log: the line "Recorded an event" has the event's id and `trace_id`,
+  and the `correlationId` of the request behind the event, by which the other services' lines of that request are found.
 - **From the log to the trace.** Every line about a request, an event or a purge has `trace_id` and `span_id`.
 - **Where they go.** To `OTEL_EXPORTER_OTLP_ENDPOINT` with OTLP over HTTP, in batches every 2 s and beside the work. Without
   it nothing is sent and the SDK is not loaded; the log lines still name the trace a request or an event came with.
