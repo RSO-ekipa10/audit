@@ -1,14 +1,18 @@
 import { readFileSync } from "node:fs";
+import { Ajv } from "ajv";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { CONSUMED_STREAMS } from "../src/domain/streams.js";
 
-// What the chart's files say about the metrics port and the address of the traces. A chart without the scrape
-// annotations, the port name, the NetworkPolicy rule or the variable still lints and renders; Prometheus then scrapes
-// nothing and the traces go nowhere, without a word.
+// What the chart's files say about the metrics port, the address of the traces and the scaling. A chart without the
+// scrape annotations, the port name, the NetworkPolicy rule or the variable still lints and renders; Prometheus then
+// scrapes nothing and the traces go nowhere, without a word. kubeconform has no schema for a ScaledObject.
 
 const chart = (path: string): string => readFileSync(new URL(`../helm/${path}`, import.meta.url), "utf8");
 
 interface Values {
+  replicaCount: number;
+  keda: { enabled: boolean; minReplicaCount: number; maxReplicaCount: number; lagThreshold: number; monitoringEndpoint: string; consumers: Array<{ stream: string; consumer: string }> };
   service: { port: number };
   metrics: { port: number };
   tracing: { endpoint: string };
@@ -135,6 +139,58 @@ describe("the NetworkPolicy", () => {
     expect(rule).not.toContain("port: metrics");
     expect(rule).not.toContain("networkPolicy.metrics");
     expect(rules).toHaveLength(2);
+  });
+});
+
+describe("scaling on the backlog", () => {
+  const scaledObject = chart("templates/scaledobject.yaml");
+  // Without $schema, whose https address Ajv does not know.
+  const valid = new Ajv({ strict: false }).compile({ ...schema, $schema: undefined });
+  const withKeda = (overrides: object): boolean => valid({ ...values, keda: { ...values.keda, ...overrides } });
+
+  it("is off by default: no ScaledObject at all, and the replica count from the values", () => {
+    expect(values).toMatchObject({ replicaCount: 1, keda: { enabled: false } });
+    expect(parse(chart("values-prod.yaml"))).not.toHaveProperty("keda");
+    expect(scaledObject).toMatch(/^\{\{- if \.Values\.keda\.enabled \}\}\n[^]*\n\{\{- end \}\}\n$/);
+  });
+
+  it("leaves the replicas to KEDA while it is on, and never starts a third Pod during an update", () => {
+    const [, on, off] = /^spec:\n {2}\{\{- if \.Values\.keda\.enabled \}\}\n([^]*?) {2}\{\{- else \}\}\n([^]*?) {2}\{\{- end \}\}\n {2}selector:/m.exec(deployment) ?? [];
+    expect(off).toBe("  replicas: {{ .Values.replicaCount }}\n");
+    expect(parse(on ?? "")).toEqual({ strategy: { type: "RollingUpdate", rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } } });
+  });
+
+  it("targets the Deployment, with the counts of the values", () => {
+    const name = '{{ include "audit.fullname" . }}';
+    expect(scaledObject).toContain(`  scaleTargetRef:\n    name: ${name}\n  minReplicaCount: {{ .Values.keda.minReplicaCount }}\n  maxReplicaCount: {{ .Values.keda.maxReplicaCount }}\n`);
+    expect(deployment).toContain(`metadata:\n  name: ${name}\n`);
+    expect(values.keda).toMatchObject({ minReplicaCount: 1, maxReplicaCount: 2 });
+  });
+
+  it("has a trigger for each consumer, with the lag as a text, which KEDA wants", () => {
+    const trigger = /^ {2}triggers:\n {4}\{\{- range \.Values\.keda\.consumers \}\}\n([^]*?) {4}\{\{- end \}\}$/m.exec(scaledObject)?.[1] ?? "";
+    expect(trigger.match(/- type: \S+/g)).toEqual(["- type: nats-jetstream"]);
+    expect(trigger).toContain('account: "$G"\n');
+    expect(trigger).toContain("stream: {{ .stream | quote }}\n");
+    expect(trigger).toContain("consumer: {{ .consumer | quote }}\n");
+    expect(trigger).toContain("lagThreshold: {{ $.Values.keda.lagThreshold | quote }}\n");
+    expect(trigger).toContain('{{ $.Values.keda.monitoringEndpoint | default (printf "nats.%s.svc.cluster.local:8222" $.Release.Namespace) | quote }}\n');
+  });
+
+  it("watches every consumer the service has", () => {
+    expect(values.keda.consumers).toEqual(CONSUMED_STREAMS.map(({ stream, consumer }) => ({ stream, consumer })));
+  });
+
+  it("is refused with no Pod left, with more than the database has connections for, and without a consumer", () => {
+    expect(withKeda({ enabled: true })).toBe(true);
+    for (const wrong of [{ minReplicaCount: 0 }, { maxReplicaCount: 3 }, { lagThreshold: 0 }, { lagThreshold: "50" }, { consumers: [] }, { consumers: [{ stream: "MARKETS" }] }, { maxReplicas: 2 }]) {
+      expect(withKeda(wrong), JSON.stringify(wrong)).toBe(false);
+    }
+  });
+
+  it("takes the broker's address as host:port, or none", () => {
+    for (const monitoringEndpoint of ["", "nats:8222", "nats.prod.svc.cluster.local:8222"]) expect(withKeda({ monitoringEndpoint }), monitoringEndpoint).toBe(true);
+    for (const monitoringEndpoint of ["nats", "http://nats:8222", "nats:8222/jsz", "nats:0", ":8222", "nats: 8222"]) expect(withKeda({ monitoringEndpoint }), monitoringEndpoint).toBe(false);
   });
 });
 

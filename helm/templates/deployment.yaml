@@ -5,7 +5,17 @@ metadata:
   labels:
     {{- include "audit.labels" . | nindent 4 }}
 spec:
+  {{- if .Values.keda.enabled }}
+  # No replicas: KEDA sets them, and a number here would end the second Pod with every sync.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Two Pods may hold all 10 connections of the database role, so a third gets none.
+      maxSurge: 0
+      maxUnavailable: 1
+  {{- else }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "audit.selectorLabels" . | nindent 6 }}
