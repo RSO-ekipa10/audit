@@ -3,8 +3,9 @@ import { InboxPurge, inboxKeepMs } from "./adapters/inbox-purge.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
 import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js";
 import { NatsEventConsumer } from "./adapters/nats/nats-event-consumer.js";
-import { runMigrations } from "./adapters/postgres/migrate.js";
+import { MIGRATIONS_DIRS, runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createMigrationPool, createPool } from "./adapters/postgres/postgres-store.js";
+import { SchemaRecheck } from "./adapters/postgres/schema-recheck.js";
 import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { systemClock } from "./adapters/system.js";
 import { traceDatabase } from "./adapters/tracing/database.js";
@@ -64,11 +65,16 @@ async function main(): Promise<void> {
   // Adapters. Without a database (local only) the log stays in memory.
   let store: Store;
   let pool: pg.Pool | null = null;
+  let recheck: SchemaRecheck | null = null;
   if (config.databaseUrl !== null) {
     pool = createPool(config.databaseUrl, config.databasePoolMax, config.databaseStatementTimeoutMs);
     pool.on("error", (error) => logger.error({ err: error }, "An idle database connection failed"));
     traceDatabase(pool);
     await migrate(config.databaseUrl, logger);
+    // On the ordinary pool: its limits end a look that hangs, and the login has no connection to spare during an update.
+    const connections = pool;
+    recheck = new SchemaRecheck((signal) => runMigrations(connections, logger, MIGRATIONS_DIRS, signal), logger);
+    recheck.start();
     store = new PostgresStore(pool, logger);
   } else {
     logger.warn({}, "DATABASE_URL is not set: the log stays in memory (APP_ENV=local)");
@@ -131,6 +137,7 @@ async function main(): Promise<void> {
     {
       drain: () => {
         shuttingDown = true;
+        recheck?.cancel();
       },
       // The API first: a scrape that comes while it closes still reads the requests that were in flight.
       closeServer: async () => {
@@ -143,6 +150,7 @@ async function main(): Promise<void> {
         await inboxPurge.stop();
       },
       closeDatabase: async () => {
+        await recheck?.stop();
         await pool?.end();
       },
       stopTracing: () => tracing.stop(),

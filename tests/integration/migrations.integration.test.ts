@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -6,7 +6,8 @@ import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { migrateTenantSchema, runMigrations, tenantSchemaName } from "../../src/adapters/postgres/migrate.js";
+import { MIGRATIONS_DIRS, migrateTenantSchema, runMigrations, tenantSchemaName } from "../../src/adapters/postgres/migrate.js";
+import type { MigrationDirectories } from "../../src/adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "../../src/adapters/postgres/postgres-store.js";
 import { buildEntry } from "../../src/domain/audit-entry.js";
 import type { AuditEntry, ChainHead } from "../../src/domain/audit-entry.js";
@@ -132,6 +133,78 @@ describe("the migrations", () => {
       await busy.end();
       await rm(folder, { recursive: true, force: true });
     }
+  });
+
+  describe("of a newer version", () => {
+    /** audit's own files and one more of the tenants' kind. */
+    async function withNewer(work: (newer: MigrationDirectories) => Promise<void>): Promise<void> {
+      const folder = await mkdtemp(join(tmpdir(), "audit-newer-"));
+      try {
+        await cp(MIGRATIONS_DIRS.tenant, folder, { recursive: true });
+        await writeFile(join(folder, "900_probe.sql"), "CREATE TABLE probe (id integer);\n");
+        await work({ shared: MIGRATIONS_DIRS.shared, tenant: pathToFileURL(`${folder}/`) });
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    }
+    /** A database of its own, since the file above stays recorded. */
+    async function withDatabase(name: string, work: (db: pg.Pool) => Promise<void>): Promise<void> {
+      await pool.query(`CREATE DATABASE ${name}`);
+      const uri = new URL(container.getConnectionUri());
+      uri.pathname = `/${name}`;
+      const db = createPool(uri.toString(), 3);
+      try {
+        await runMigrations(db, logger);
+        await work(db);
+      } finally {
+        await db.end();
+      }
+    }
+    const probed = async (db: pg.Pool, id: string): Promise<boolean> =>
+      (await db.query<{ there: boolean }>("SELECT to_regclass($1) IS NOT NULL AS there", [`"${tenantSchemaName(id)}".probe`])).rows[0]?.there ?? false;
+
+    it("reach a log that the version before has opened since the start, at the next look", () =>
+      withDatabase("opened_late", (db) =>
+        withNewer(async (newer) => {
+          await runMigrations(db, logger, newer);
+          await migrateTenantSchema(db, T1, NOW, logger);
+          expect(await probed(db, T1)).toBe(false);
+
+          await expect(runMigrations(db, logger, newer)).resolves.toEqual({ shared: [], tenants: { [tenantSchemaName(T1)]: ["900_probe.sql"] } });
+          expect(await probed(db, T1)).toBe(true);
+        }),
+      ));
+
+    it("make no empty log in the place of a lost one, but name it, and go on with the others", () =>
+      withDatabase("lost_log", (db) =>
+        withNewer(async (newer) => {
+          for (const id of [T1, T2, T3]) await migrateTenantSchema(db, id, NOW, logger);
+          for (const id of [T1, T2]) await db.query(`DROP SCHEMA "${tenantSchemaName(id)}" CASCADE`);
+          // Half restored: the schema without its tables.
+          await db.query(`CREATE SCHEMA "${tenantSchemaName(T2)}"`);
+          const lines = new RecordingLogger();
+
+          const report = await runMigrations(db, lines, newer);
+
+          expect(report.tenants).toEqual({ [tenantSchemaName(T3)]: ["900_probe.sql"] });
+          expect((await db.query("SELECT 1 FROM information_schema.tables WHERE table_schema = ANY($1)", [[T1, T2].map(tenantSchemaName)])).rowCount).toBe(0);
+          expect(lines.lines.filter(({ level }) => level === "error").map(({ fields }) => fields)).toEqual([T1, T2].map((id) => ({ schema: tenantSchemaName(id) })));
+        }),
+      ));
+
+    it("fail for one tenant without holding up the next, and end between two when told to", () =>
+      withDatabase("one_fails", (db) =>
+        withNewer(async (newer) => {
+          for (const id of [T1, T2]) await migrateTenantSchema(db, id, NOW, logger);
+          await expect(runMigrations(db, logger, newer, AbortSignal.abort())).resolves.toEqual({ shared: [], tenants: {} });
+          // Somebody made the table by hand.
+          await db.query(`CREATE TABLE "${tenantSchemaName(T1)}".probe (id integer)`);
+
+          await expect(runMigrations(db, logger, newer)).rejects.toMatchObject({ code: "42P07" });
+
+          expect(await probed(db, T2)).toBe(true);
+        }),
+      ));
   });
 
   it("make the shared schema with the registry and the inbox, and no outbox", async () => {

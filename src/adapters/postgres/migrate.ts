@@ -70,6 +70,8 @@ interface Target {
   tenant: boolean;
   /** Each file in a transaction of its own; otherwise the caller's open transaction takes them all. */
   ownTransactions: boolean;
+  /** Whether a schema that is not there is made; if not, that is an error. */
+  create: boolean;
 }
 
 /**
@@ -80,8 +82,10 @@ interface Target {
 async function applyPending(db: Db, target: Target, files: readonly MigrationFile[], logger: Logger): Promise<string[]> {
   const schema = quoteIdentifier(target.schema);
   const table = `${schema}.schema_migrations`;
-  await db.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
-  await db.query(`CREATE TABLE IF NOT EXISTS ${table} (version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
+  if (target.create) {
+    await db.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
+    await db.query(`CREATE TABLE IF NOT EXISTS ${table} (version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
+  }
   const { rows } = await db.query<{ version: string; checksum: string }>(`SELECT version, checksum FROM ${table}`);
   const recorded = new Map(rows.map(({ version, checksum }) => [version, checksum]));
 
@@ -117,27 +121,46 @@ async function withSearchPath(db: Db, schema: string, work: () => Promise<unknow
   if (rows[0] !== undefined) await db.query("SELECT set_config('search_path', $1, true)", [rows[0].path]);
 }
 
-/** The schema of every registered tenant. */
-export async function listTenantSchemas(db: Db): Promise<string[]> {
-  const { rows } = await db.query<{ schema_name: string }>("SELECT schema_name FROM shared.tenant_registry ORDER BY schema_name");
-  return rows.map((row) => row.schema_name);
+/** The schema of every registered tenant, and whether it is there with the record of its migrations. */
+async function listTenantSchemas(db: Db): Promise<{ schema: string; there: boolean }[]> {
+  const { rows } = await db.query<{ schema: string; there: boolean }>(
+    "SELECT schema_name AS schema, to_regclass(quote_ident(schema_name) || '.schema_migrations') IS NOT NULL AS there FROM shared.tenant_registry ORDER BY schema_name",
+  );
+  return rows;
 }
 
 /**
- * At start: the shared files, then the tenant files for every registered tenant, all under the one lock. Instances that
- * start together take turns; the ones after the first find nothing left to do.
+ * At start and a few times after it (schema-recheck.ts): the shared files, then the tenant files for every registered
+ * tenant, all under the one lock. Instances that start together take turns; the ones after the first find nothing left
+ * to do. A registered tenant whose schema is gone is left alone: an empty log would verify as valid, as if nothing had
+ * ever happened there. What fails for one tenant fails the run, but only after all others have had their turn. An
+ * aborted `signal` ends it after the tenant it is at.
  */
-export async function runMigrations(pool: pg.Pool, logger: Logger, directories: MigrationDirectories = MIGRATIONS_DIRS): Promise<MigrationReport> {
+export async function runMigrations(pool: pg.Pool, logger: Logger, directories: MigrationDirectories = MIGRATIONS_DIRS, signal?: AbortSignal): Promise<MigrationReport> {
   const [sharedFiles, tenantFiles] = await Promise.all([readMigrationFiles(directories.shared), readMigrationFiles(directories.tenant)]);
   return withClient(pool, async (client) => {
     const report: MigrationReport = { shared: [], tenants: {} };
+    const failures: unknown[] = [];
     try {
       await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
-      report.shared = await applyPending(client, { schema: "shared", tenant: false, ownTransactions: true }, sharedFiles, logger);
-      for (const schema of await listTenantSchemas(client)) {
-        const applied = await applyPending(client, { schema, tenant: true, ownTransactions: true }, tenantFiles, logger);
-        if (applied.length > 0) report.tenants[schema] = applied;
+      report.shared = await applyPending(client, { schema: "shared", tenant: false, ownTransactions: true, create: true }, sharedFiles, logger);
+      for (const { schema, there } of await listTenantSchemas(client)) {
+        if (signal?.aborted) break;
+        if (!there) {
+          logger.error({ schema }, "The schema of a registered tenant is gone or incomplete; it has to be restored");
+          continue;
+        }
+        try {
+          const applied = await applyPending(client, { schema, tenant: true, ownTransactions: true, create: false }, tenantFiles, logger);
+          if (applied.length > 0) report.tenants[schema] = applied;
+        } catch (error) {
+          logger.warn({ err: error, schema }, "A tenant's schema could not be migrated");
+          failures.push(error);
+          // Fails as well when it was not the tenant but the connection.
+          await client.query("SELECT 1");
+        }
       }
+      if (failures.length > 0) throw failures[0];
     } finally {
       // Without a connection there is no lock either, and the error that ended the migrations is the one to report.
       await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]).catch(() => undefined);
@@ -175,7 +198,7 @@ export async function provisionTenantSchema(connection: Db, tenantId: string, no
   await connection.query(`SET LOCAL statement_timeout = ${PROVISION_STATEMENT_TIMEOUT_MS}`);
   const db = withQueryTimeout(connection, PROVISION_STATEMENT_TIMEOUT_MS + 1000);
   await db.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_LOCK_KEY]);
-  const applied = await applyPending(db, { schema, tenant: true, ownTransactions: false }, files, logger);
+  const applied = await applyPending(db, { schema, tenant: true, ownTransactions: false, create: true }, files, logger);
   await db.query("INSERT INTO shared.tenant_registry (tenant_id, schema_name, created_at) VALUES ($1, $2, $3) ON CONFLICT (tenant_id) DO NOTHING", [
     tenantId.toLowerCase(),
     schema,

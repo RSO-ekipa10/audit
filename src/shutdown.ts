@@ -5,13 +5,13 @@ export const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 /** What a shutdown does, step by step. The composition root passes the real steps, the tests pass fakes. */
 export interface ShutdownSteps {
-  /** From now on readiness answers 503; requests are still served. */
+  /** From now on readiness answers 503 and no look through the schemas begins; requests are still served. */
   drain(): void;
   /** Stops accepting requests and finishes the ones in flight. */
   closeServer(): Promise<void>;
   /** Stops what works without a request: the consumers, each once it has acked or naked its message, and the inbox purge. */
   stopConsumers(): Promise<void>;
-  /** Ends the database pool, if there is one. */
+  /** Ends the last work on the schemas and the database pool, if there is one. */
   closeDatabase(): Promise<void>;
   /** Sends the traces of all of the above, for a limited time. */
   stopTracing(): Promise<void>;

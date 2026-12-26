@@ -16,11 +16,12 @@ import { startTraceStore } from "./support/traces.js";
 // broker are small servers of the tests, which can hang, go away and come back.
 
 // The stand-in for the database holds no tables, so the migrations are left out; `failures` makes the next ones fail.
-const migrations = vi.hoisted(() => ({ failures: 0, pools: [] as { options: object }[] }));
+const migrations = vi.hoisted(() => ({ failures: 0, pools: [] as { options: object }[], signals: [] as (AbortSignal | undefined)[] }));
 vi.mock("../src/adapters/postgres/migrate.js", async (original) => ({
   ...(await original<typeof MigrateModule>()),
-  runMigrations: (pool: { options: object }) => {
+  runMigrations: (pool: { options: object }, _logger: unknown, _directories: unknown, signal?: AbortSignal) => {
     migrations.pools.push(pool);
+    migrations.signals.push(signal);
     if (migrations.failures === 0) return Promise.resolve({ shared: [], tenants: {} });
     migrations.failures -= 1;
     return Promise.reject(new Error("the database system is starting up"));
@@ -58,6 +59,7 @@ describe("the running service while what it depends on fails", () => {
     exits.length = 0;
     log.length = 0;
     migrations.pools.length = 0;
+    migrations.signals.length = 0;
     migrations.failures = 0;
     vi.spyOn(process, "exit").mockImplementation((code) => {
       exits.push(code);
@@ -218,6 +220,22 @@ describe("the running service while what it depends on fails", () => {
       expect(options).not.toHaveProperty("statement_timeout");
       expect(options).not.toHaveProperty("query_timeout");
     }
+  });
+
+  it("looks through the schemas again half a minute after its start, on a connection with limits, and is done with it when it stops", async () => {
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const [identity, { url }] = [await keyServer(), await database("well")];
+    const { stop } = await start({ AUTH_JWKS_URL: identity.url, DATABASE_URL: url });
+    const [look] = timeouts.mock.calls.find(([, ms]) => ms === 30_000) ?? [];
+    expect(migrations.signals).toEqual([undefined]);
+
+    (look as () => void)();
+
+    await eventually(() => expect(migrations.pools).toHaveLength(2));
+    expect(migrations.pools[1]?.options).toMatchObject({ statement_timeout: 5000, query_timeout: 6000 });
+    expect(migrations.signals[1]?.aborted).toBe(false);
+    await stop();
+    expect(migrations.signals[1]?.aborted).toBe(true);
   });
 
   it("forgets the handled events a day after the streams have, from the start on", async () => {
