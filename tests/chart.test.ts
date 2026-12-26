@@ -92,6 +92,26 @@ describe("the address of the traces", () => {
   });
 });
 
+describe("the Secret", () => {
+  const code = deployment.replace(/^\s*#.*\n/gm, "");
+
+  it("reaches the service as files and never as environment variables", () => {
+    expect(code).not.toMatch(/secretRef|secretKeyRef/);
+    expect(code).toContain("- name: app-secrets\n          secret:\n            secretName: {{ .Values.existingSecret }}\n            optional: true\n            defaultMode: 0400\n");
+    expect(parse(chart("values.yaml"))).toMatchObject({ existingSecret: "audit-env" });
+  });
+
+  it("is mounted read-only in the directory that SECRETS_DIR names, which env cannot change", () => {
+    expect(code).toContain("- name: app-secrets\n              mountPath: /run/secrets/app\n              readOnly: true\n");
+    expect(code).toContain("- name: SECRETS_DIR\n              value: /run/secrets/app\n");
+    expect(property("env").propertyNames?.not?.enum).toEqual(expect.arrayContaining(["DATABASE_URL", "SECRETS_DIR"]));
+  });
+
+  it("can be read by the user of the service through its group alone", () => {
+    expect(code).toMatch(/runAsUser: 1000\n\s+runAsGroup: 1000\n\s+fsGroup: 1000\n/);
+  });
+});
+
 describe("the NetworkPolicy", () => {
   it("limits who comes in and not where the service goes, so the traces need no rule", () => {
     expect(chart("templates/networkpolicy.yaml")).toMatch(/^ {2}policyTypes: \["Ingress"\]$/m);

@@ -123,6 +123,7 @@ only, the broker, and its own database.
 
 | Variable | Meaning |
 |---|---|
+| `SECRETS_DIR` | A directory whose files are settings, one per key; the chart sets it for `DATABASE_URL` (see below) |
 | `APP_ENV` | `local` allows the in-memory store and no NATS; anything else (default `production`) requires every setting below that has no default |
 | `PORT` | Port of the HTTP server, default 8080 |
 | `METRICS_PORT` | Port of the listener that serves `GET /metrics`, default 9464 (1 to 65535); never the same as `PORT` (see "Metrics") |
@@ -140,7 +141,14 @@ only, the broker, and its own database.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Where the traces go, e.g. `http://tempo:4318`: the base address of a receiver of OTLP over HTTP. Without it none are sent (see "Traces") |
 
 A production start with a missing or malformed setting stops at once with a message that names every problem (never a
-value). In the cluster the Secret `audit-env` holds `DATABASE_URL`; the other settings are in the chart's ConfigMap.
+value). The settings are environment variables, in the cluster from the chart's ConfigMap.
+
+`DATABASE_URL`, the only secret, is a file there (ADR-064): the chart mounts the Secret `audit-env` read-only at
+`/run/secrets/app`, and a file of `SECRETS_DIR` wins over a variable of the same name
+([`src/secret-files.ts`](src/secret-files.ts), the same in every Node service). So the password is not in the environment,
+which every child process inherits. The service reads it once, at start; the workflow `cluster` of
+[`deployments`](https://github.com/RSO-ekipa10/deployments), which makes the Secret from the organization secret
+`AUDIT_ENV`, restarts the Pods when it has changed.
 
 `AUTH_ISSUER` in `helm/values-prod.yaml` is empty on purpose: its value, `https://<public host>/realms/chance`, comes
 from the pipeline's public host. A version without it stops at start with "AUTH_ISSUER is required" (the old Pods
