@@ -48,7 +48,7 @@ beforeAll(async () => {
   app = buildApp({
     logger: createLogger("silent", "test"),
     auth: { issuer: ISSUER, audience: AUDIENCE, getKey: keys.getKey, rolesClaim: "realm_access.roles", tenantClaim: "organization" },
-    health: { ping: () => deps.store.ping(), isDraining: () => false },
+    health: { ping: () => deps.store.ping(), isDraining: () => false, refusedConsumers: () => [] },
     useCases: createUseCases(deps),
     load: NEVER_BUSY,
   });

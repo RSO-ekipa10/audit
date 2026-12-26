@@ -105,7 +105,7 @@ export const NEVER_BUSY = { maxEventLoopDelayMs: Number.POSITIVE_INFINITY };
  * It records metrics and traces only when given `metrics` and `tracing`, and takes `load` and `isUnavailable` as main
  * hands them over. It logs at `info` unless given a `logLevel`.
  */
-export async function createHarness(options: { probes?: boolean; pingFails?: boolean; logLevel?: string } & Pick<WebDeps, "metrics" | "tracing" | "load" | "isUnavailable"> = {}) {
+export async function createHarness(options: { probes?: boolean; pingFails?: boolean; refusedConsumers?: string[]; logLevel?: string } & Pick<WebDeps, "metrics" | "tracing" | "load" | "isUnavailable"> = {}) {
   const { store, clock, events, deps, useCases, record } = createCore();
   const keys = await createTestKeys();
   const logLines: string[] = [];
@@ -126,7 +126,7 @@ export async function createHarness(options: { probes?: boolean; pingFails?: boo
   const app = buildApp({
     logger: createLogger(options.logLevel ?? "info", "test", sink),
     auth,
-    health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining },
+    health: { ping: () => (options.pingFails ? Promise.reject(new Error("database is down")) : store.ping()), isDraining: () => draining, refusedConsumers: () => options.refusedConsumers ?? [] },
     useCases,
     metrics: options.metrics,
     tracing: options.tracing,

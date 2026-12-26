@@ -121,7 +121,7 @@ async function main(): Promise<void> {
       rolesClaim: config.auth.rolesClaim,
       tenantClaim: config.auth.tenantClaim,
     },
-    health: { ping: () => store.ping(), isDraining: () => shuttingDown },
+    health: { ping: () => store.ping(), isDraining: () => shuttingDown, refusedConsumers: () => consumer?.refused() ?? [] },
     useCases: createUseCases(deps),
   });
 
