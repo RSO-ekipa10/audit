@@ -18,7 +18,8 @@ export function recordEventHandler(deps: UseCaseDeps, consumer: string, options:
   const provisionTenants = options.provisionTenants ?? true;
   return async (event) => {
     const now = deps.clock.now();
-    const about = { eventId: event.id, eventType: event.type, tenantId: event.tenantId, consumer };
+    // With the id of the request behind it, so one search finds that request in every service's log.
+    const about = { eventId: event.id, eventType: event.type, tenantId: event.tenantId, consumer, ...(event.correlationId !== null && { correlationId: event.correlationId }) };
     await deps.store.tenantTransaction(
       event.tenantId,
       async ({ inbox, entries }) => {

@@ -35,6 +35,19 @@ describe("recording an event", () => {
     expect(messages(core, "Recorded an event").map((line) => line.fields)).toEqual([expect.objectContaining({ seq: 1, tenantId: TENANT_A })]);
   });
 
+  it("names the request behind the event in the log, and nothing where the event names none", async () => {
+    const core = createCore();
+    await core.record({ ...tenantCreated(TENANT_A, 1), correlationid: undefined });
+    const deposit = cloudEvent({ id: eventId(2), correlationid: "req-of-a-deposit" });
+    await core.record(deposit);
+    await core.record(deposit);
+
+    const [created, recorded] = messages(core, "Recorded an event").map((line) => line.fields);
+    expect(created).not.toHaveProperty("correlationId");
+    expect(recorded).toMatchObject({ eventId: eventId(2), correlationId: "req-of-a-deposit" });
+    expect(messages(core, "This consumer handled")[0]?.fields).toMatchObject({ correlationId: "req-of-a-deposit" });
+  });
+
   it("chains the events that follow, in order and without gaps", async () => {
     const core = createCore();
     await core.record(tenantCreated(TENANT_A, 1));
