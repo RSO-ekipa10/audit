@@ -120,7 +120,7 @@ that clock skew can be corrected without breaking the chain; it proves nothing a
 ## The API
 
 `GET /v1/audit` lists the caller's tenant's entries newest first, filtered by `type` (exact; repeated or comma-separated),
-`from` and `to` (on `occurredAt`), `correlationId`, `actor` and `subject`, in pages of `limit` (1 to 100, 50 by default)
+`from` and `to` (on `occurredAt`), `correlationId`, `actor` and `subject`, in pages of `limit` (1 to 500, 50 by default)
 continued by `cursor`. `GET /v1/audit/verify` checks the chain. Both need the role `tenant-admin`, and the tenant
 comes from the token alone, never from the request, so no filter reaches another tenant's log. `openapi.yaml` has the
 full description.

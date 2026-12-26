@@ -282,11 +282,11 @@ components:
       name: limit
       in: query
       required: false
-      description: Entries per page
+      description: Entries per page. A page to look at needs few; whoever reads the whole log takes 500 and asks a fifth as often.
       schema:
         type: integer
         minimum: 1
-        maximum: 100
+        maximum: 500
         default: 50
     Cursor:
       name: cursor
@@ -309,12 +309,12 @@ components:
             type: urn:chance:problem:validation-failed
             title: Bad Request
             status: 400
-            detail: 'The request is invalid: limit must be <= 100'
+            detail: 'The request is invalid: limit must be <= 500'
             instance: /v1/audit
             code: validation_failed
             errors:
               - field: limit
-                message: must be <= 100
+                message: must be <= 500
     Unauthorized:
       description: No bearer token, or one that does not hold
       headers:
