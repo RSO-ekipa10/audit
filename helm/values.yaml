@@ -118,6 +118,6 @@ networkPolicy:
   metrics:
     namespace: monitoring
 
-# Smoke test of every deploy: asks the readiness endpoint through the Service.
+# Smoke test of every deploy, through the Service: the service is ready, and its API refuses a request without a token.
 smokeTest:
   image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4

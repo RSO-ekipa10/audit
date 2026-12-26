@@ -25,12 +25,18 @@ spec:
   containers:
     - name: smoke-test
       image: {{ .Values.smokeTest.image }}
-      # The network rules of a new Pod hold a moment after it starts: its first connection may be refused.
       command:
         - sh
-        - -c
-        - for attempt in 1 2 3 4 5; do wget -q -T 5 -O - "$0" && exit 0; sleep 2; done; exit 1
-        - "http://{{ include "audit.fullname" . }}:{{ .Values.service.port }}{{ .Values.probes.readiness.path }}"
+        - -ec
+        - |
+          api="http://{{ include "audit.fullname" . }}:{{ .Values.service.port }}"
+          # The network rules of a new Pod hold a moment after it starts: its first connection may be refused.
+          for attempt in 1 2 3 4 5; do
+            if wget -q -T 5 -O /dev/null "$api{{ .Values.probes.readiness.path }}"; then break; fi
+            sleep 2
+          done
+          {{- include "audit.smokeTest" . | nindent 10 }}
+          echo "all passed"
       resources:
         requests:
           cpu: 10m
