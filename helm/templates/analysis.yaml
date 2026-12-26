@@ -1,0 +1,26 @@
+{{- if include "audit.blueGreen" . }}
+# The smoke test against a new version that has no users yet. When it fails, the Rollout keeps the old version and is
+# "Degraded", so Argo CD's sync fails and the version is taken back in Git.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ include "audit.fullname" . }}-smoke-test
+  labels:
+    {{- include "audit.labels" . | nindent 4 }}
+spec:
+  metrics:
+    - name: smoke-test
+      provider:
+        job:
+          spec:
+            backoffLimit: 0
+            activeDeadlineSeconds: 60
+            template:
+              metadata:
+                labels:
+                  # The NetworkPolicy lets these two in.
+                  app.kubernetes.io/component: smoke-test
+                  app.kubernetes.io/instance: {{ .Release.Name }}
+              spec:
+                {{- include "audit.smokeTestPod" (dict "root" . "service" (printf "%s-preview" (include "audit.fullname" .))) | nindent 16 }}
+{{- end }}

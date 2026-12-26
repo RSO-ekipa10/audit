@@ -14,6 +14,15 @@ image:
 # while keda.enabled is true.
 replicaCount: 1
 
+# A new version gets the users only after its smoke test has passed beside the old one. Needs the controller of Argo
+# Rollouts in the cluster; without it, and with keda.enabled, the chart is a plain Deployment.
+blueGreen:
+  enabled: false
+  # How long the version before runs on after the switch. Short: it goes on working through events, and both
+  # versions together may take all connections of the database role.
+  scaleDownDelaySeconds: 60
+  progressDeadlineSeconds: 240
+
 # A second Pod while events wait (README.md, "Scaling on the backlog"). Only for a cluster with KEDA: without it the kind
 # ScaledObject is unknown and the whole sync fails.
 keda:
@@ -118,6 +127,6 @@ networkPolicy:
   metrics:
     namespace: monitoring
 
-# Smoke test of every deploy: asks the readiness endpoint through the Service.
+# Smoke test of every deploy, through the Service: the service is ready, and its API refuses a request without a token.
 smokeTest:
   image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4

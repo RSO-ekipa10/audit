@@ -259,7 +259,7 @@ With `keda.enabled` a second Pod runs while many events wait (ADR-063). It is of
   [`database`](https://github.com/RSO-ekipa10/database) gives the role of a service 10.
 - **An update has a gap.** For the same reason an update starts no third Pod: an old one goes before a new one comes
   (`maxSurge: 0`, `maxUnavailable: 1`). When only one runs, nobody can read the log until the new one is ready. No event is
-  lost, they wait on the broker. With `keda.enabled` off the new Pod comes first.
+  lost, they wait on the broker. With `keda.enabled` off an update is blue/green, without a gap.
 - **Who sets the count.** Only KEDA. The chart leaves `replicas` out, or Argo CD would put it back to 1 each time, and a
   count set by hand does not last. KEDA works through a HorizontalPodAutoscaler, `keda-hpa-audit`. It belongs to the
   ScaledObject and is not in Git; Argo CD neither calls it a difference nor deletes it.
@@ -353,3 +353,9 @@ once and pushes it to Docker Hub. The steps live in the organization's shared wo
 [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). A push to `main` also releases the version: the pipeline writes the commit and the image digest into the repository
 [`deployments`](https://github.com/RSO-ekipa10/deployments), from where Argo CD brings them into the namespace `prod`, runs
 the smoke test and has a failed version taken back.
+
+In prod an update is blue/green (`blueGreen` in the chart, ADR-074; needs [Argo Rollouts](https://argoproj.github.io/rollouts/) in
+the cluster): the new version starts beside the old one, the smoke test asks it through the Service `audit-preview`, and
+only when it passes does `audit` move to it. The test wants the service ready, its database included, and a request without a
+token refused. A version that fails has had no users. For the minute after the switch both run and work through events,
+as in a rolling update, so a change of the schema or of an event still has to fit the version before.

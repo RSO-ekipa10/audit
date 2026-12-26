@@ -6,6 +6,7 @@
   "required": [
     "image",
     "replicaCount",
+    "blueGreen",
     "keda",
     "service",
     "metrics",
@@ -53,6 +54,31 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 5
+    },
+    "blueGreen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "scaleDownDelaySeconds",
+        "progressDeadlineSeconds"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "scaleDownDelaySeconds": {
+          "type": "integer",
+          "description": "30 at least: kube-proxy and the gateway need a moment to forget the old Pods.",
+          "minimum": 30
+        },
+        "progressDeadlineSeconds": {
+          "type": "integer",
+          "description": "Shorter than the 300 s Argo CD gives a version.",
+          "minimum": 60,
+          "maximum": 280
+        }
+      }
     },
     "keda": {
       "type": "object",

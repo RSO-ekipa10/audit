@@ -14,28 +14,4 @@ metadata:
     argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 spec:
-  restartPolicy: Never
-  automountServiceAccountToken: false
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 65534
-    runAsGroup: 65534
-    seccompProfile:
-      type: RuntimeDefault
-  containers:
-    - name: smoke-test
-      image: {{ .Values.smokeTest.image }}
-      # The network rules of a new Pod hold a moment after it starts: its first connection may be refused.
-      command:
-        - sh
-        - -c
-        - for attempt in 1 2 3 4 5; do wget -q -T 5 -O - "$0" && exit 0; sleep 2; done; exit 1
-        - "http://{{ include "audit.fullname" . }}:{{ .Values.service.port }}{{ .Values.probes.readiness.path }}"
-      resources:
-        requests:
-          cpu: 10m
-          memory: 16Mi
-        limits:
-          memory: 32Mi
-      securityContext:
-        {{- include "audit.containerSecurityContext" . | nindent 8 }}
+  {{- include "audit.smokeTestPod" (dict "root" . "service" (include "audit.fullname" .)) | nindent 2 }}

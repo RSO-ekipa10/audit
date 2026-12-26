@@ -6,6 +6,7 @@ metadata:
     {{- include "audit.labels" . | nindent 4 }}
 spec:
   type: ClusterIP
+  # With blue/green the controller adds the hash of the version that has the users.
   selector:
     {{- include "audit.selectorLabels" . | nindent 4 }}
   ports:
@@ -13,3 +14,22 @@ spec:
       port: {{ .Values.service.port }}
       targetPort: http
       protocol: TCP
+{{- if include "audit.blueGreen" . }}
+---
+# The newest version, before its users come; the same as above while no update runs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "audit.fullname" . }}-preview
+  labels:
+    {{- include "audit.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "audit.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

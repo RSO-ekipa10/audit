@@ -1,6 +1,9 @@
 # Prod overrides. The pipeline sets the image tag; secrets come from the Secret audit-env (AUDIT_ENV).
 replicaCount: 1
 
+blueGreen:
+  enabled: true
+
 env:
   APP_ENV: production
   LOG_LEVEL: info

@@ -11,6 +11,7 @@ import { CONSUMED_STREAMS } from "../src/domain/streams.js";
 const chart = (path: string): string => readFileSync(new URL(`../helm/${path}`, import.meta.url), "utf8");
 
 interface Values {
+  blueGreen: { enabled: boolean; scaleDownDelaySeconds: number; progressDeadlineSeconds: number };
   replicaCount: number;
   keda: { enabled: boolean; minReplicaCount: number; maxReplicaCount: number; lagThreshold: number; monitoringEndpoint: string; consumers: Array<{ stream: string; consumer: string }> };
   service: { port: number };
@@ -155,7 +156,7 @@ describe("scaling on the backlog", () => {
   });
 
   it("leaves the replicas to KEDA while it is on, and never starts a third Pod during an update", () => {
-    const [, on, off] = /^spec:\n {2}\{\{- if \.Values\.keda\.enabled \}\}\n([^]*?) {2}\{\{- else \}\}\n([^]*?) {2}\{\{- end \}\}\n {2}selector:/m.exec(deployment) ?? [];
+    const [, on, off] = /^spec:\n {2}\{\{- if \.Values\.keda\.enabled \}\}\n([^]*?) {2}\{\{- else \}\}\n([^]*?) {2}\{\{- end \}\}\n/m.exec(deployment) ?? [];
     expect(off).toBe("  replicas: {{ .Values.replicaCount }}\n");
     expect(parse(on ?? "")).toEqual({ strategy: { type: "RollingUpdate", rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } } });
   });
@@ -191,6 +192,43 @@ describe("scaling on the backlog", () => {
   it("takes the broker's address as host:port, or none", () => {
     for (const monitoringEndpoint of ["", "nats:8222", "nats.prod.svc.cluster.local:8222"]) expect(withKeda({ monitoringEndpoint }), monitoringEndpoint).toBe(true);
     for (const monitoringEndpoint of ["nats", "http://nats:8222", "nats:8222/jsz", "nats:0", ":8222", "nats: 8222"]) expect(withKeda({ monitoringEndpoint }), monitoringEndpoint).toBe(false);
+  });
+});
+
+describe("blue/green", () => {
+  const analysis = chart("templates/analysis.yaml");
+  const helpers = chart("templates/_helpers.tpl");
+  const prod = parse(chart("values-prod.yaml")) as Partial<Values>;
+
+  it("is on in prod only: it needs a controller in the cluster", () => {
+    expect(values.blueGreen.enabled).toBe(false);
+    expect(prod.blueGreen).toEqual({ enabled: true });
+  });
+
+  it("asks the new version before the switch, and the one with the users after it", () => {
+    const fullname = '(include "audit.fullname" .)';
+    expect(analysis).toContain(`include "audit.smokeTestPod" (dict "root" . "service" (printf "%s-preview" ${fullname}))`);
+    expect(chart("templates/tests/smoke-test.yaml")).toContain(`include "audit.smokeTestPod" (dict "root" . "service" ${fullname})`);
+    expect(helpers).toContain('api="http://{{ .service }}:{{ .root.Values.service.port }}"');
+  });
+
+  it("moves the Service only after the analysis", () => {
+    const name = '{{ include "audit.fullname" . }}';
+    expect(deployment).toContain(`      activeService: ${name}\n      previewService: ${name}-preview\n`);
+    expect(deployment).toContain(`      prePromotionAnalysis:\n        templates:\n          - templateName: ${name}-smoke-test\n`);
+    expect(analysis).toContain(`  name: ${name}-smoke-test\n`);
+    expect(chart("templates/service.yaml")).toContain(`  name: ${name}-preview\n`);
+  });
+
+  it("gives up on a version before Argo CD does after 300 s, and lets the old one go only once nobody asks it", () => {
+    expect(values.blueGreen.progressDeadlineSeconds).toBeLessThan(300);
+    expect(property("blueGreen", "progressDeadlineSeconds").maximum).toBeLessThan(300);
+    expect(property("blueGreen", "scaleDownDelaySeconds").minimum).toBe(30);
+  });
+
+  it("leaves updates to the Deployment while KEDA may run two Pods of each version", () => {
+    expect(helpers).toContain("{{- if and .Values.blueGreen.enabled (not .Values.keda.enabled) }}true{{ end }}");
+    for (const file of ["deployment", "service", "analysis"]) expect(chart(`templates/${file}.yaml`), file).toContain('{{- if include "audit.blueGreen" . }}');
   });
 });
 

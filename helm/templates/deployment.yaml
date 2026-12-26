@@ -1,5 +1,12 @@
+{{- if include "audit.blueGreen" . }}
+# A new version starts beside the old one, behind the Service <name>-preview. The analysis runs the smoke test against
+# that, and only when it passes does the Service <name> move to it (ADR-074).
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+{{- else }}
 apiVersion: apps/v1
 kind: Deployment
+{{- end }}
 metadata:
   name: {{ include "audit.fullname" . }}
   labels:
@@ -15,6 +22,27 @@ spec:
       maxUnavailable: 1
   {{- else }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  {{- if include "audit.blueGreen" . }}
+  # Old versions without Pods go at once; the way back is through Git. The controller leaves a mark on one that failed its
+  # test, and as long as that is there it never gives up on the next one that does not start (argo-rollouts #4971).
+  revisionHistoryLimit: 0
+  # A version whose Pods never get ready fails before Argo CD ends its try (300 s), so the reason is the Rollout's own.
+  progressDeadlineSeconds: {{ .Values.blueGreen.progressDeadlineSeconds }}
+  progressDeadlineAbort: true
+  analysis:
+    successfulRunHistoryLimit: 1
+    unsuccessfulRunHistoryLimit: 2
+  strategy:
+    blueGreen:
+      activeService: {{ include "audit.fullname" . }}
+      previewService: {{ include "audit.fullname" . }}-preview
+      autoPromotionEnabled: true
+      prePromotionAnalysis:
+        templates:
+          - templateName: {{ include "audit.fullname" . }}-smoke-test
+      scaleDownDelaySeconds: {{ .Values.blueGreen.scaleDownDelaySeconds }}
+      abortScaleDownDelaySeconds: 30
   {{- end }}
   selector:
     matchLabels:
