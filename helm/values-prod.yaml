@@ -3,7 +3,7 @@ replicaCount: 1
 
 env:
   APP_ENV: production
-  LOG_LEVEL: verbose
+  LOG_LEVEL: info
   # The issuer is the identity provider's public address as the browser sees it (https://<public host>/realms/chance),
   # set by the deploy pipeline from the organization variable PUBLIC_HOST (host-values in the repository's ci-cd.yml);
   # leave it empty here. Without it a deploy stops at start with "AUTH_ISSUER is required" instead of rejecting every

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { Ajv } from "ajv";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { loadConfig } from "../src/config.js";
 import { CONSUMED_STREAMS } from "../src/domain/streams.js";
 
 // What the chart's files say about the metrics port, the address of the traces and the scaling. A chart without the
@@ -40,6 +41,17 @@ const configmap = chart("templates/configmap.yaml");
 /** The ingress rules of the policy template: the text from each "- from:" to the next. */
 const rules = chart("templates/networkpolicy.yaml").split(/^ {4}- from:\n/m).slice(1);
 const ruleFor = (port: string): string => rules.find((rule) => new RegExp(`^ {8}- port: ${port}$`, "m").test(rule)) ?? "";
+
+describe("the settings of the Pod", () => {
+  // A value that the service refuses ends it at its start, in the cluster only: nothing else reads these files that closely.
+  it.each(["values-dev.yaml", "values-prod.yaml"])("are such as the service takes, with %s", (file) => {
+    const { env } = parse(chart(file)) as Partial<Values>;
+    const merged: Record<string, string> = { ...values.env, ...env, PORT: String(values.service.port), METRICS_PORT: String(values.metrics.port) };
+    // From elsewhere: the public host of the pipeline, and the Secret.
+    merged["AUTH_ISSUER"] ||= "https://chance.example/realms/chance";
+    expect(() => loadConfig({ ...merged, DATABASE_URL: "postgres://audit:secret@postgres:5432/audit" })).not.toThrow();
+  });
+});
 
 describe("the metrics port of the Pod", () => {
   it("defaults to 9464, away from the API port", () => {
