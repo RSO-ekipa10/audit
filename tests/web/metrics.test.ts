@@ -89,6 +89,13 @@ describe("the request metrics of audit", () => {
     expect(await counted({ method: "GET", route: UNMATCHED_ROUTE, status_code: "404", tenant: NO_TENANT })).toBe(1);
   });
 
+  it("counts the 400 of a URL that does not decode, which Fastify gives before any check, as unmatched and of no tenant", async () => {
+    expect(await get("/v1/audit/%zz", await adminOf(TENANT_A))).toBe(400);
+
+    expect(await counted({ method: "GET", route: UNMATCHED_ROUTE, status_code: "400", tenant: NO_TENANT })).toBe(1);
+    expect(await metrics.registry.metrics()).not.toContain("%zz");
+  });
+
   it("answers the same when nothing records", async () => {
     const plain = await createHarness();
 

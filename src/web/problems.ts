@@ -75,6 +75,8 @@ export function frameworkErrorHandler(error: FastifyError, request: FastifyReque
   } else {
     send(reply, problem(request, 500, "internal_error", "The service failed to handle the request"));
   }
+  // No hook runs for this answer, so nothing else would count it.
+  request.server.recordFrameworkError?.(request, reply);
 }
 
 /** Seconds a caller waits when the database cannot be used. */

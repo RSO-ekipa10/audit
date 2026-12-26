@@ -123,6 +123,7 @@ only, the broker, and its own database.
 
 | Variable | Meaning |
 |---|---|
+| `SECRETS_DIR` | A directory whose files are settings, one per key; the chart sets it for `DATABASE_URL` (see below) |
 | `APP_ENV` | `local` allows the in-memory store and no NATS; anything else (default `production`) requires every setting below that has no default |
 | `PORT` | Port of the HTTP server, default 8080 |
 | `METRICS_PORT` | Port of the listener that serves `GET /metrics`, default 9464 (1 to 65535); never the same as `PORT` (see "Metrics") |
@@ -140,7 +141,14 @@ only, the broker, and its own database.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Where the traces go, e.g. `http://tempo:4318`: the base address of a receiver of OTLP over HTTP. Without it none are sent (see "Traces") |
 
 A production start with a missing or malformed setting stops at once with a message that names every problem (never a
-value). In the cluster the Secret `audit-env` holds `DATABASE_URL`; the other settings are in the chart's ConfigMap.
+value). The settings are environment variables, in the cluster from the chart's ConfigMap.
+
+`DATABASE_URL`, the only secret, is a file there (ADR-064): the chart mounts the Secret `audit-env` read-only at
+`/run/secrets/app`, and a file of `SECRETS_DIR` wins over a variable of the same name
+([`src/secret-files.ts`](src/secret-files.ts), the same in every Node service). So the password is not in the environment,
+which every child process inherits. The service reads it once, at start; the workflow `cluster` of
+[`deployments`](https://github.com/RSO-ekipa10/deployments), which makes the Secret from the organization secret
+`AUDIT_ENV`, restarts the Pods when it has changed.
 
 `AUTH_ISSUER` in `helm/values-prod.yaml` is empty on purpose: its value, `https://<public host>/realms/chance`, comes
 from the pipeline's public host. A version without it stops at start with "AUTH_ISSUER is required" (the old Pods
@@ -148,10 +156,9 @@ go on serving and the version is taken back) instead of answering every token wi
 
 ## Metrics
 
-The service counts and times every request it answers: rate, errors and duration of the HTTP API in the Prometheus
-text format. The names, the labels and the port are the same in every Node service of the platform, so one dashboard
-reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](src/adapters/metrics/metrics.ts)
-(prom-client 15).
+The service counts and times its requests: rate, errors and duration of the HTTP API in the Prometheus text format.
+The names, the labels and the port are the same in every Node service of the platform, so one dashboard reads them
+all; they come from one module, [`src/adapters/metrics/metrics.ts`](src/adapters/metrics/metrics.ts) (prom-client 15).
 
 | Series | Type | Labels |
 |---|---|---|
@@ -166,13 +173,16 @@ reads them all; they come from one module, [`src/adapters/metrics/metrics.ts`](s
   The API port never serves `/metrics`, so the gateway cannot route to it. The listener starts before the API does
   and closes after it. Every service has the same default, so two of them started on one machine need different
   ports.
-- **`route`** is the route's template (`/v1/audit`, `/v1/audit/verify`), or `unmatched` for a path no route matches.
-  The filters of a query string never become label values, so the number of series stays bounded.
+- **`route`** is the route's template (`/v1/audit`, `/v1/audit/verify`), or `unmatched` for a path no route matches and
+  for a URL that does not decode, whose `400` Fastify gives before it looks for a route (duration 0, no tenant). The
+  filters of a query string never become label values, so the number of series stays bounded.
 - **`tenant`** is the tenant of the token the service verified, or `none`: no token, a token that was turned down, or
   one that names no organization. It is never read from a header or the query.
 - **Errors** are the `status_code` values from 400 up, among them the `503` of a tenant whose log does not exist yet
   and of a verification that found no free slot. The duration runs from the arrival of the request to the end of its
   answer, the token check included, so a long verification shows there.
+- **`499`** is a request whose client hung up before its answer was complete, with the time until then. Many of them on
+  `/v1/audit/verify` mean that the log has grown too long to be checked in one request.
 - **The database pool** is read at every scrape, so the three series show it as it is at that moment. Waiting clients
   above 0 mean that requests and consumers queue for a connection: the pool is the bottleneck, too small or its
   connections held too long. Without a database (`APP_ENV=local` and no `DATABASE_URL`) the series are absent.

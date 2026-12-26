@@ -120,6 +120,7 @@
         "not": {
           "enum": [
             "DATABASE_URL",
+            "SECRETS_DIR",
             "PORT",
             "METRICS_PORT",
             "OTEL_EXPORTER_OTLP_ENDPOINT",

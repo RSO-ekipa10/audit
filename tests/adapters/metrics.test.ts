@@ -1,8 +1,11 @@
+import { once } from "node:events";
+import { connect } from "node:net";
+import type { AddressInfo } from "node:net";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 import type { JWTVerifyGetKey } from "jose";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { METRICS_PATH, NO_TENANT, UNMATCHED_ROUTE, createMetrics, startMetricsServer } from "../../src/adapters/metrics/metrics.js";
+import { CLIENT_CLOSED_REQUEST, METRICS_PATH, NO_TENANT, UNMATCHED_ROUTE, createMetrics, startMetricsServer } from "../../src/adapters/metrics/metrics.js";
 import type { Metrics, MetricsOptions, MetricsServer } from "../../src/adapters/metrics/metrics.js";
 import { authenticate, tenantOfRequest } from "../../src/web/auth.js";
 import { registerProblemHandlers } from "../../src/web/problems.js";
@@ -220,6 +223,102 @@ describe("http_request_duration_seconds", () => {
 
     const [sum] = await scraped(metrics.registry, "http_request_duration_seconds_sum", { route: "/v1/things/:id" });
     expect(sum?.value).toBeGreaterThanOrEqual(0.055);
+  });
+});
+
+describe("a request whose client hung up", () => {
+  /** The service on a real port, with a handler at /v1/work that waits for finish(). */
+  async function listening() {
+    const { metrics, app } = application();
+    const waiting: (() => void)[] = [];
+    const work = () => new Promise((resolve) => waiting.push(() => resolve({ done: true })));
+    app.get("/v1/work", work);
+    app.post("/v1/work", work);
+    app.get("/v1/big", () => "x".repeat(50_000_000));
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const { port } = app.server.address() as AddressInfo;
+    const send = async (head: string[], body = "") => {
+      const socket = connect(port, "127.0.0.1");
+      await once(socket, "connect");
+      socket.write([...head, "host: x", "", body].join("\r\n"));
+      return socket;
+    };
+    const count = () => scraped(metrics.registry, "http_requests_total");
+    return { metrics, waiting, finish: () => waiting.splice(0).forEach((end) => end()), send, count };
+  }
+
+  const JSON_BODY = ["content-type: application/json", "content-length: 7"];
+
+  it.each([
+    ["GET", ["GET /v1/work HTTP/1.1"], ""],
+    // Its body has been read, so Fastify's onRequestAbort never comes.
+    ["POST", ["POST /v1/work HTTP/1.1", ...JSON_BODY], '{"a":1}'],
+  ])("is counted once as 499 with the time it waited, though the handler of the %s still answers", async (method, head, body) => {
+    const { metrics, waiting, finish, send, count } = await listening();
+    const socket = await send(head, body);
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    await pause(60);
+    expect(await count()).toEqual([]);
+
+    socket.destroy();
+    await vi.waitFor(async () => expect(await count()).toHaveLength(1));
+    finish();
+    await pause(50);
+
+    const labels = { method, route: "/v1/work", status_code: String(CLIENT_CLOSED_REQUEST) };
+    expect(await count()).toEqual([{ name: "http_requests_total", labels: { ...labels, tenant: NO_TENANT }, value: 1 }]);
+    const [sum] = await scraped(metrics.registry, "http_request_duration_seconds_sum", labels);
+    expect(sum?.value).toBeGreaterThanOrEqual(0.055);
+    expect((await scraped(metrics.registry, "http_request_duration_seconds_count")).map(({ value }) => value)).toEqual([1]);
+  });
+
+  it("is counted under the tenant of its checked token, also when only half of its body came", async () => {
+    const { send, count } = await listening();
+    const { authorization } = await bearer({ organization: ["acme"] });
+    const socket = await send(["POST /v1/things HTTP/1.1", `authorization: ${authorization}`, ...JSON_BODY], '{"a"');
+    await pause(100);
+
+    socket.destroy();
+
+    await vi.waitFor(async () =>
+      expect(await count()).toEqual([{ name: "http_requests_total", labels: { method: "POST", route: "/v1/things", status_code: "499", tenant: "acme" }, value: 1 }]),
+    );
+  });
+
+  it("keeps its status when the service had answered and only the way out was cut", async () => {
+    const { send, count } = await listening();
+    const socket = await send(["GET /v1/big HTTP/1.1"]);
+    await once(socket, "readable");
+
+    socket.destroy();
+
+    await vi.waitFor(async () => expect((await count()).map(({ labels, value }) => [labels["status_code"], value])).toEqual([["200", 1]]));
+  });
+
+  it("does not make an answered request count twice when the connection closes after it", async () => {
+    const { send, count } = await listening();
+    const socket = await send(["GET /open HTTP/1.1"]);
+    await once(socket, "data");
+    socket.destroy();
+    await once(socket, "close");
+    await pause(50);
+
+    expect((await count()).map(({ labels, value }) => [labels["status_code"], value])).toEqual([["200", 1]]);
+  });
+});
+
+describe("a request that a hook refuses before the metrics see it", () => {
+  it("is counted all the same, once", async () => {
+    const metrics = createMetrics({ tenantOf: tenantOfRequest, version: "c0ffee" });
+    const app = Fastify({ logger: false });
+    open.push(app);
+    app.addHook("onRequest", (_request, reply) => reply.code(503).send({ busy: true }));
+    metrics.attach(app);
+    app.get("/open", () => ({ ok: true }));
+
+    expect((await app.inject({ method: "GET", url: "/open" })).statusCode).toBe(503);
+
+    expect((await scraped(metrics.registry, "http_requests_total")).map(({ labels, value }) => [labels["status_code"], value])).toEqual([["503", 1]]);
   });
 });
 

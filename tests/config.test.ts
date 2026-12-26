@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, MAX_SHUTDOWN_DELAY_MS, loadConfig } from "../src/config.js";
 
 const production = {
@@ -155,5 +158,37 @@ describe("loadConfig", () => {
     })();
     expect(error).toBeInstanceOf(ConfigError);
     expect((error as ConfigError).message).toMatch(/^Invalid configuration:\n- APP_ENV/);
+  });
+});
+
+describe("the settings in files of SECRETS_DIR", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "audit-secrets-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("give the database's address, before a variable of the same name", () => {
+    writeFileSync(join(dir, "DATABASE_URL"), "postgres://audit:from-the-file@db:5432/audit\n");
+
+    expect(loadConfig({ ...production, SECRETS_DIR: dir }).databaseUrl).toBe("postgres://audit:from-the-file@db:5432/audit");
+  });
+
+  it("are missed by name when the Secret is not there, and a wrong one is named without its value", () => {
+    const { DATABASE_URL: _url, ...variables } = production;
+    expect(problemsOf({ ...variables, SECRETS_DIR: dir })).toEqual([expect.stringMatching(/^DATABASE_URL is required/)]);
+
+    writeFileSync(join(dir, "DATABASE_URL"), "mysql://audit:pw-of-the-file@db/audit");
+    expect(problemsOf({ ...variables, SECRETS_DIR: dir }).join()).toMatch(/^DATABASE_URL must be (?!.*pw-of-the-file)/);
+  });
+
+  it("stop the start when the directory is not there, with its name beside the other problems", () => {
+    const gone = join(dir, "gone");
+    expect(problemsOf({ ...production, SECRETS_DIR: gone, PORT: "none" })).toEqual([
+      `SECRETS_DIR: the directory ${gone} cannot be read (ENOENT)`,
+      "PORT must be an integer from 1 to 65535",
+    ]);
   });
 });
