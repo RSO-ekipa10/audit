@@ -124,7 +124,7 @@ describe("the resolver of production (signingKeys against a local key server)", 
     const app = buildApp({
       logger: createLogger("silent", "test"),
       auth,
-      health: { ping: () => Promise.resolve(), isDraining: () => false },
+      health: { ping: () => Promise.resolve(), isDraining: () => false, refusedConsumers: () => [] },
       useCases: createCore().useCases,
       load: NEVER_BUSY,
     });

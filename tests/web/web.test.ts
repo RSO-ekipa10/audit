@@ -56,6 +56,18 @@ describe("health probes", () => {
       await broken.app.close();
     }
   });
+
+  it("answers 503 not_ready while the broker refuses a consumer, by its name, and 200 on liveness: a restart would not help", async () => {
+    const deaf = await createHarness({ refusedConsumers: ["audit-markets"] });
+    try {
+      const response = await deaf.app.inject({ method: "GET", url: "/health/ready" });
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({ code: "not_ready", detail: expect.stringContaining("audit-markets") });
+      expect((await deaf.app.inject({ method: "GET", url: "/health/live" })).statusCode).toBe(200);
+    } finally {
+      await deaf.app.close();
+    }
+  });
 });
 
 describe("correlation id", () => {

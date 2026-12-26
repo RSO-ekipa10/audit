@@ -210,8 +210,9 @@ paths:
       operationId: healthReady
       summary: Readiness probe
       description: |
-        Pings the service's own database (an in-memory store is always ready). The broker is not asked: audit serves
-        its log while the broker is away. From SIGTERM until the process exits the answer is 503, so the load balancer
+        Pings the service's own database (an in-memory store is always ready). A broker that is away changes nothing:
+        audit serves its log without it. A broker that refuses a consumer of a version that has not read yet does: the
+        answer is 503 until it takes it. From SIGTERM until the process exits the answer is 503 too, so the load balancer
         stops sending requests before the server closes.
       security: []
       responses:
@@ -224,7 +225,7 @@ paths:
               example:
                 status: up
         '503':
-          description: The database does not answer (`not_ready`), or the service is shutting down (`shutting_down`)
+          description: The database does not answer or the broker refuses a consumer (`not_ready`), or the service is shutting down (`shutting_down`)
           content:
             application/problem+json:
               schema:
