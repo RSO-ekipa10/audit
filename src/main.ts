@@ -13,7 +13,7 @@ import { inSpan } from "./adapters/tracing/span.js";
 import { startTracing } from "./adapters/tracing/tracing.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
-import { createShutdown, registerShutdownSignals } from "./shutdown.js";
+import { createShutdown, exitWhileStarting, registerShutdownSignals } from "./shutdown.js";
 import { createUseCases } from "./usecases/application.js";
 import type { Logger, Store } from "./usecases/ports.js";
 import { streamHandlers } from "./usecases/record-event.js";
@@ -59,6 +59,7 @@ async function main(): Promise<void> {
     throw error;
   }
   const logger = createLogger(config.logLevel, config.version);
+  const started = exitWhileStarting(process, logger, (code) => process.exit(code));
   logger.info({ appEnv: config.appEnv }, "Starting audit");
   const tracing = await startTracing({ service: "audit", version: config.version, endpoint: config.tracesEndpoint, tenantOf: tenantOfRequest, logger });
 
@@ -158,6 +159,7 @@ async function main(): Promise<void> {
     { logger, delayMs: config.shutdownDelayMs, exit: (code) => process.exit(code) },
   );
   registerShutdownSignals(process, shutdown);
+  started();
 }
 
 main().catch((error: unknown) => {
