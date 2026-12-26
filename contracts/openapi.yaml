@@ -499,7 +499,9 @@ components:
             holds, in this order; the tenant id when it holds none
         actor:
           type: [string, 'null']
-          description: Who caused the event (the first of `actorId`, `userId` and `adminId` in its data), or null
+          description: |
+            Who caused the event: the first of `actorId`, `changedBy`, `closedBy`, `resolvedBy`, `userId` and `adminId` in
+            its data, or `creatorId` when a market was opened or funded; null when it names nobody
         occurredAt:
           type: string
           format: date-time

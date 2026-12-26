@@ -38,8 +38,8 @@ describe("the subject", () => {
 });
 
 describe("the actor", () => {
-  it("is the first of actorId, userId and adminId, or null", () => {
-    expect(ACTOR_KEYS).toEqual(["actorId", "userId", "adminId"]);
+  it("is the first of these keys, or null", () => {
+    expect(ACTOR_KEYS).toEqual(["actorId", "changedBy", "closedBy", "resolvedBy", "userId", "adminId"]);
     expect(fieldsOf({ data: { adminId: "a", userId: "u", actorId: "x" } }).actor).toBe("x");
     expect(fieldsOf({ data: { adminId: "a", userId: "u" } }).actor).toBe("u");
     expect(fieldsOf({ data: { adminId: "a" } }).actor).toBe("a");
@@ -50,6 +50,18 @@ describe("the actor", () => {
     expect(fieldsOf({ data: { actorId: 1, userId: "", adminId: "a-1" } }).actor).toBe("a-1");
     expect(fieldsOf({ data: { actorId: "x".repeat(256) } }).actor).toBeNull();
     expect(fieldsOf({ data: ["a"] }).actor).toBeNull();
+  });
+
+  // The data as the contracts of tenants, markets and trading have it.
+  it.each<[string, Record<string, unknown>, string | null]>([
+    ["tenants.MemberRoleChanged", { userId: "bob", oldRole: "trader", newRole: "tenant-admin", changedBy: "anna" }, "anna"],
+    ["markets.MarketOpened", { marketId: MARKET_ID, creatorId: "anna" }, "anna"],
+    ["trading.MarketFunded", { marketId: MARKET_ID, creatorId: "anna" }, "anna"],
+    ["markets.MarketClosed", { marketId: MARKET_ID, closedBy: "system:auto-close" }, "system:auto-close"],
+    ["markets.MarketResolved", { marketId: MARKET_ID, resolvedBy: "cora", creatorId: "anna" }, "cora"],
+    ["trading.MarketSettled", { marketId: MARKET_ID, creatorId: "anna" }, null],
+  ])("is who did it, in %s", (type, data, actor) => {
+    expect(fieldsOf({ type: `si.chance.${type}.v1`, data }).actor).toBe(actor);
   });
 
   it("may be the subject as well, for a user's own event", () => {
