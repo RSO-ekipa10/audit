@@ -323,6 +323,18 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 2, brokenAtSeq: null });
   });
 
+  it("record the events of the others while more than a thousand of one tenant wait for its log", async () => {
+    const [stuck, other] = [tenant(9), tenant(10)];
+    await Promise.all(Array.from({ length: 1100 }, (_, n) => publish("markets", "MarketOpened", stuck, eventId(9000 + n), { marketId: "m-9" })));
+    await publishTenantCreated(other, 90);
+    await publish("markets", "MarketOpened", other, eventId(91), { marketId: "m-10" });
+
+    await whileConsuming(async () => {
+      expect((await logHas(other, 2)).at(-1)).toMatchObject({ eventId: eventId(91) });
+    });
+    await manager.streams.purge(streamOf("markets").stream, { filter: `chance.markets.*.${stuck}` });
+  });
+
   it("go on recording after a stream was deleted and made again under them", async () => {
     const id = tenant(6);
     const trading = streamOf("trading");

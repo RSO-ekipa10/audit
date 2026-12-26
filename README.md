@@ -60,6 +60,11 @@ other stream it is an ordinary event, so no publisher but tenants can make audit
 without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 s) and comes again after its
 `TenantCreated`; until then the API answers `503 tenant_not_ready` with `Retry-After: 5`.
 
+During an update it may be the version before that opens the log, with the migrations it knows, so all schemas are looked
+through again 30 s, 2 min and 10 min after the start (`src/adapters/postgres/schema-recheck.ts`). A registered tenant whose
+schema is gone gets no new one: an empty log verifies as valid, and the loss would never show. An error in the service's
+log names the schema to restore, and the tenant's events wait on the broker.
+
 Several Pods may run: the advisory lock lines up a tenant's appends, and the inbox and the unique event id keep every
 event to one entry.
 
@@ -88,10 +93,10 @@ only, the broker, and its own database.
   `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement; when it says nothing at all (it hangs, or the network
   is gone), the service gives up a second later and closes the connection. PostgreSQL also ends a transaction nobody goes
   on with, after twice that time and at least 10 s, so nothing keeps a connection from the others. Two things may take
-  longer: the migrations at start have a connection of their own without limits (only for a table that is in use a file waits no
-  longer than 2 s, and the start tries again), and each statement that makes a new
-  tenant's schema gets 30 s, as it may have to wait for another Pod's migrations. A verification needs no exception,
-  since each of its statements reads 500 entries.
+  longer: the migrations at start have a connection of their own without limits (only for a table that is in use a file
+  waits no longer than 2 s, and the start tries again), and each statement that makes a new tenant's schema gets 30 s,
+  as it may have to wait for another Pod's migrations. A verification needs no exception, since each of its statements
+  reads 500 entries.
 - **Too much at once.** With `MAX_REQUESTS_IN_FLIGHT` requests in progress, or an event loop that lags more than
   `MAX_EVENT_LOOP_DELAY_MS`, a request is refused at once with `503 overloaded` and `Retry-After: 2`, before its token is
   checked (`src/web/load-shedding.ts`). One that is still sending its body does not count, so nobody can hold a place
@@ -114,7 +119,7 @@ only, the broker, and its own database.
 | `src/adapters/tracing/` | The spans of requests, events, statements and fetches, and where they are sent |
 | `src/web/` | The Fastify application: the token check (`auth.ts`, `signing-keys.ts`), the limit at the door (`load-shedding.ts`), problem details, the probes and the two audit routes |
 | `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
-| `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema |
+| `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema, whose failures hold up no other |
 | `contracts/` | OpenAPI, AsyncAPI and the page that explains the log |
 | `helm/`, `Dockerfile`, `compose.yaml`, `.github/` | The chart (ConfigMap, Deployment, Service, optional NetworkPolicy, smoke test), the image, the local run and the pipeline's caller |
 | `scripts/e2e-local.mjs` | The end-to-end run against a started service (see "Run and test") |

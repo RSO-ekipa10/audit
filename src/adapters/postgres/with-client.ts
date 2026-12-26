@@ -4,6 +4,9 @@ import { connectionSilent } from "./unavailable.js";
 /** Clients whose transaction could not be ended: nobody knows what their next statement would be part of. */
 const unfinished = new WeakSet<object>();
 
+/** Whether a transaction on the client may still be open, so that nothing else belongs on it. */
+export const transactionLeftOpen = (client: object): boolean => unfinished.has(client);
+
 /**
  * Runs `work` on a client of its own, for whatever needs several statements on one connection. The pool listens only to
  * its idle clients: without a listener here, a connection that ends in the middle of the work (a restart, the limit on
@@ -37,8 +40,9 @@ export async function inTransaction<T>(client: Pick<pg.PoolClient, "query">, wor
     return result;
   } catch (error) {
     // A silent server would let the rollback wait as well; closing the connection rolls back too.
+    if (connectionSilent(error)) unfinished.add(client);
     // A failed rollback must not hide why the transaction failed.
-    if (!connectionSilent(error)) await client.query("ROLLBACK").catch(() => unfinished.add(client));
+    else await client.query("ROLLBACK").catch(() => unfinished.add(client));
     throw error;
   }
 }
