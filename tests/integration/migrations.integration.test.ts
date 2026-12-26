@@ -192,6 +192,25 @@ describe("the migrations", () => {
         }),
       ));
 
+    it("leave nothing of a file half done that the driver gave up on while the server went on", () =>
+      withDatabase("slow_file", (db) =>
+        withNewer(async (newer) => {
+          for (const id of [T1, T2]) await migrateTenantSchema(db, id, NOW, logger);
+          const slowly = `SELECT pg_sleep(0.4) WHERE current_schema() = '${tenantSchemaName(T1)}';\n`;
+          await writeFile(new URL("901_slow.sql", newer.tenant), `CREATE TABLE slow (id integer);\n${slowly.repeat(4)}`);
+          // Half a second for a statement and 1.5 s for the whole file, which takes 1.6 s.
+          const impatient = createPool(db.options.connectionString ?? "", 1, 500);
+          try {
+            await expect(runMigrations(impatient, logger, newer)).rejects.toThrow("Query read timeout");
+          } finally {
+            await impatient.end();
+          }
+
+          await expect(runMigrations(db, logger, newer)).resolves.toMatchObject({ tenants: { [tenantSchemaName(T1)]: ["901_slow.sql"] } });
+          await expect(runMigrations(db, logger, newer)).resolves.toEqual({ shared: [], tenants: {} });
+        }),
+      ));
+
     it("fail for one tenant without holding up the next, and end between two when told to", () =>
       withDatabase("one_fails", (db) =>
         withNewer(async (newer) => {

@@ -65,6 +65,7 @@ describe("the durable consumers", () => {
       deliver_policy: "all",
       ack_policy: "explicit",
       max_deliver: -1,
+      max_ack_pending: -1,
       ack_wait: ACK_WAIT_MS * 1_000_000,
     });
   });

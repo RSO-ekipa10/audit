@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import type pg from "pg";
 import { isUuid } from "../../domain/envelope.js";
 import type { Logger } from "../../usecases/ports.js";
-import { inTransaction, withClient } from "./with-client.js";
+import { inTransaction, transactionLeftOpen, withClient } from "./with-client.js";
 
 // Whoever migrates takes this advisory lock, so a start and a new tenant never migrate at the same time. Advisory keys
 // share one space per database; this service numbers its keys from 726001.
@@ -156,6 +156,8 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, directories: 
         } catch (error) {
           logger.warn({ err: error, schema }, "A tenant's schema could not be migrated");
           failures.push(error);
+          // The server may only be slow and still do this tenant's file: the next one's commit would take it along.
+          if (transactionLeftOpen(client)) throw error;
           // Fails as well when it was not the tenant but the connection.
           await client.query("SELECT 1");
         }
