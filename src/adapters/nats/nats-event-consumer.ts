@@ -111,7 +111,8 @@ export class NatsEventConsumer {
     while (!this.stopping) {
       try {
         const nc = await this.connect();
-        await (await jetstreamManager(nc)).consumers.add(spec.stream, {
+        // Not add(): it refuses a durable that a version before this one made with other settings, and then nothing is read.
+        await (await jetstreamManager(nc)).consumers.addOrUpdate(spec.stream, {
           durable_name: spec.durable,
           filter_subject: spec.filterSubject,
           ack_policy: AckPolicy.Explicit,
