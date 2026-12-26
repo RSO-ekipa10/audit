@@ -263,8 +263,9 @@ With `keda.enabled` a second Pod runs while many events wait (ADR-063). It is of
 - **Who sets the count.** Only KEDA. The chart leaves `replicas` out, or Argo CD would put it back to 1 each time, and a
   count set by hand does not last. KEDA works through a HorizontalPodAutoscaler, `keda-hpa-audit`. It belongs to the
   ScaledObject and is not in Git; Argo CD neither calls it a difference nor deletes it.
-- **When KEDA cannot read the broker**, the count stays as it is. But the ScaledObject is not ready then, Argo CD calls audit
-  "Degraded", and a version released at that moment may fail.
+- **When KEDA cannot read the broker**, the count stays as it is and the ScaledObject is not ready. Argo CD would call audit
+  "Degraded" for that and take a good version back; a health rule in
+  [`deployments`](https://github.com/RSO-ekipa10/deployments) keeps it "Healthy".
 
 To show it, in this order:
 
@@ -275,18 +276,33 @@ To show it, in this order:
 
    ```yaml
    services:
-     audit: { settings: { "keda.enabled": true } }
+     audit: { canary: true, settings: { "keda.enabled": true, "resources.limits.cpu": 75m } }
    ```
 
-3. Watch it while events pour in:
+   The limit is there for the demonstration only. One Pod without it kept up with 80 events a second in AKS and with 300 on
+   a developer's machine, so ordinary use brings no second Pod. An event costs about 1.4 ms of the processor: 75m is
+   enough for some 55 a second, and still starts audit well within the minute it has.
+3. Watch it while about 70 events a second come; a share link made and revoked is two. The gateway lets one address make 100
+   requests a second.
 
    ```bash
    kubectl get scaledobject,hpa -n prod      # audit is READY; keda-hpa-audit has four targets, one per consumer
    kubectl get pods -n prod -l app.kubernetes.io/name=audit --watch
    ```
 
-4. The line back to `audit: {}`, and wait until `kubectl get scaledobject -n prod` finds nothing. KEDA has to run for that:
-   the object goes only after KEDA has let go of it.
+   The targets are `<unknown>` until KEDA's metrics server has found the one of KEDA's two operators that answers, more than
+   three minutes after the add-on came on. No Pod comes before that.
+
+   | In AKS, 2026-12-26, 57 events a second | |
+   |---|---|
+   | one Pod with 75m | 16 s behind after a minute and a half |
+   | the second Pod | made as soon as KEDA had numbers, reading 11 s later |
+   | the log is less than a second behind again | 48 s after the second Pod was made, with the events still coming |
+   | the second Pod goes | five minutes after the backlog was gone |
+
+4. Once the second Pod is gone, the line back to `audit: { canary: true }`: the canary of that update would be a third Pod.
+   Wait until `kubectl get scaledobject -n prod` finds nothing. KEDA has to run for that: the object goes only after KEDA
+   has let go of it.
 5. Only now the add-on off ("KEDA off" there). The other way round Git asks for a kind that the cluster no longer knows,
    and no version of audit gets in any more.
 
