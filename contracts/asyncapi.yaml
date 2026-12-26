@@ -173,4 +173,5 @@ components:
         data:
           description: |
             Recorded as it arrived (an empty object when there is none). Its `marketId`, `depositId`, `withdrawalId`,
-            `userId` and `tenantId` give the entry's subject, its `actorId`, `userId` and `adminId` the actor.
+            `userId` and `tenantId` give the entry's subject, its `actorId`, `changedBy`, `closedBy`, `resolvedBy`, `userId`
+            and `adminId` the actor, and so does `creatorId` when a market was opened or funded.

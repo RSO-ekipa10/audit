@@ -16,7 +16,7 @@ request, so a slow or failing audit never holds up a trade or a deposit.
 | `eventId` | The CloudEvent `id`, unique per tenant: an event the broker delivers twice is one entry |
 | `eventType`, `source` | The CloudEvent `type` and `source`, whatever they are, a type audit never saw included |
 | `subject` | The event's main id: the first of `marketId`, `depositId`, `withdrawalId`, `userId` and `tenantId` in its data, in this order; else the tenant id |
-| `actor` | The first of `actorId`, `userId` and `adminId` in the data; else null |
+| `actor` | Who did it: the first of `actorId`, `changedBy`, `closedBy`, `resolvedBy`, `userId` and `adminId` in the data; `creatorId` for `MarketOpened` and `MarketFunded`; else null. Until 26 December 2026 only `actorId`, `userId` and `adminId` counted, and entries are never rewritten: an older `MemberRoleChanged` names the member as the actor, `changedBy` in its `payload` is right |
 | `occurredAt`, `recordedAt` | The CloudEvent `time` (the recording time for an event without one), and when audit stored it |
 | `correlationId`, `causationId` | The CloudEvent extensions: they follow one business operation, such as a market's resolution and the payouts after it, across services |
 | `payload` | The event's `data` as it arrived. Events carry ids, never names or e-mail addresses |
