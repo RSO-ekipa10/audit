@@ -79,8 +79,8 @@ describe("listing the log", () => {
     expect(second.items.map((entry) => entry.seq)).toEqual([5, 2]);
   });
 
-  it("pages by 50 unless told otherwise, and takes 1 to 100", async () => {
-    expect([DEFAULT_LIMIT, MAX_LIMIT]).toEqual([50, 100]);
+  it("pages by 50 unless told otherwise, and takes 1 to 500", async () => {
+    expect([DEFAULT_LIMIT, MAX_LIMIT]).toEqual([50, 500]);
     const core = createCore();
     await core.record(tenantCreated(TENANT_A, 1));
     for (let n = 2; n <= 60; n += 1) await core.record(cloudEvent({ id: eventId(n) }));
@@ -88,8 +88,8 @@ describe("listing the log", () => {
     const page = await core.useCases.listEntries(TENANT_A, {});
     expect(page.items).toHaveLength(50);
     expect(page.nextCursor).toBe(encodeCursor(11));
-    expect((await core.useCases.listEntries(TENANT_A, { limit: 100 })).items).toHaveLength(60);
-    for (const limit of [0, 101, -1, 2.5, Number.NaN]) {
+    expect((await core.useCases.listEntries(TENANT_A, { limit: 500 })).items).toHaveLength(60);
+    for (const limit of [0, 501, -1, 2.5, Number.NaN]) {
       await expect(core.useCases.listEntries(TENANT_A, { limit }), String(limit)).rejects.toMatchObject({ kind: "validation", fields: [{ field: "limit" }] });
     }
   });

@@ -183,8 +183,8 @@ describe("the query parameters of GET /v1/audit", () => {
     expect(documented.get("type")).toMatchObject({ style: "form", explode: true, schema: { type: "array", maxItems: 20 } });
   });
 
-  it("page by 50 unless told otherwise, 1 to 100", () => {
-    expect(documented.get("limit")?.["schema"]).toMatchObject({ type: "integer", minimum: 1, maximum: 100, default: 50 });
+  it("page by 50 unless told otherwise, 1 to 500", () => {
+    expect(documented.get("limit")?.["schema"]).toMatchObject({ type: "integer", minimum: 1, maximum: 500, default: 50 });
   });
 
   it("are validated by the route exactly as documented: the same names, types, formats, limits and defaults", () => {

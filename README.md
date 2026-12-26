@@ -17,7 +17,7 @@ holds, why the log is append-only and how to check its hash chain without this s
 
 | Endpoint | Who | What |
 |---|---|---|
-| `GET /v1/audit` | tenant admin | The entries of the caller's tenant, newest first. Filters: `type` (the exact event type; repeat it or separate several with commas), `from` and `to` (ISO 8601 with a zone, on `occurredAt`), `correlationId`, `actor`, `subject`. Pages of `limit` entries (1 to 100, default 50), continued with `cursor` |
+| `GET /v1/audit` | tenant admin | The entries of the caller's tenant, newest first. Filters: `type` (the exact event type; repeat it or separate several with commas), `from` and `to` (ISO 8601 with a zone, on `occurredAt`), `correlationId`, `actor`, `subject`. Pages of `limit` entries (1 to 500, default 50), continued with `cursor` |
 | `GET /v1/audit/verify` | tenant admin | Recomputes the hash chain of the caller's tenant: `{valid, entries, brokenAtSeq}` |
 | `GET /health/startup`, `/health/ready`, `/health/live` | anyone | Kubernetes probes; ready pings the service's own database, and is 503 while the broker refuses a consumer of a version that has not read yet |
 

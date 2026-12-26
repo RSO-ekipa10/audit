@@ -202,7 +202,7 @@ describe("GET /v1/audit", () => {
 
   it.each([
     ["limit=0", "limit"],
-    ["limit=101", "limit"],
+    ["limit=501", "limit"],
     ["limit=abc", "limit"],
     ["limit=1.5", "limit"],
     ["from=yesterday", "from"],

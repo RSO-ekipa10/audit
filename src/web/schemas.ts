@@ -63,7 +63,7 @@ export const schemas = {
         correlationId: shortText,
         actor: shortText,
         subject: shortText,
-        limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
+        limit: { type: "integer", minimum: 1, maximum: 500, default: 50 },
         cursor: { type: "string", minLength: 1, maxLength: 512 },
       },
     },

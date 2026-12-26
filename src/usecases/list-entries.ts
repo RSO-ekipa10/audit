@@ -4,7 +4,8 @@ import type { FieldError } from "./errors.js";
 import type { EntryQuery, UseCaseDeps } from "./ports.js";
 
 export const DEFAULT_LIMIT = 50;
-export const MAX_LIMIT = 100;
+/** A whole log is read in pages (the export): fewer round trips count for more there than a small answer. */
+export const MAX_LIMIT = 500;
 export const MAX_TYPES = 20;
 const TEXT_MAX_LENGTH = 255;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
@@ -72,7 +73,7 @@ function typesField(input: readonly string[] | undefined, errors: FieldError[]):
 
 /**
  * A page of the tenant's log, newest first, under every filter given. The tenant comes from the verified token (the web
- * layer), never from the input. Up to `limit` entries (1 to 100, default 50), with `nextCursor` when older ones follow.
+ * layer), never from the input. Up to `limit` entries (1 to 500, default 50), with `nextCursor` when older ones follow.
  * Any bad field makes one ValidationFailed naming them all; a tenant without a log is TenantNotReady.
  */
 export async function listEntries(deps: UseCaseDeps, tenantId: string, input: ListInput = {}): Promise<EntryPage> {
