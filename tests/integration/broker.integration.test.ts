@@ -289,6 +289,19 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     expect(traces.raw()).not.toMatch(/private|VALUES|WHERE|\$1/i);
   });
 
+  // An update: the durables are there, made by the version before with other settings.
+  it("read on when a new version wants other settings, and bring them to the broker", async () => {
+    const id = tenant(13);
+    for (const { stream, consumer } of CONSUMED_STREAMS) await manager.consumers.update(stream, consumer, { max_ack_pending: 1000 });
+    await publishTenantCreated(id, 120);
+    await publish("markets", "MarketOpened", id, eventId(121), { marketId: "m-12" });
+    await whileConsuming(async () => {
+      await logHas(id, 2);
+      await nothingPending();
+    });
+    for (const { stream, consumer } of CONSUMED_STREAMS) expect((await manager.consumers.info(stream, consumer)).config.max_ack_pending).toBe(-1);
+  });
+
   it("stop after the event in hand and give the other fetched ones back, so the next instance need not wait for them", async () => {
     const id = tenant(7);
     const { stream, consumer: durable, subjects: filterSubject } = streamOf("markets");
