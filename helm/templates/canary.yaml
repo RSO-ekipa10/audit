@@ -1,0 +1,109 @@
+{{- if and .Values.canary.enabled (not .Values.keda.enabled) }}
+{{- /*
+An update begins with one Pod of the new version beside the old ones (ADR-075). Its labels are those the Service selects,
+so it gets a share of the requests: half of them with one old Pod, a third with two. Argo CD makes it before anything
+else of the version (the waves) and waits until it has been ready for canary.seconds. Only then does the Deployment get the
+new version. When the canary fails, nothing else has changed.
+Not with KEDA: its second Pod and a canary would need more connections than the database allows the role.
+
+It is the Deployment, with ConfigMaps of its own and a judge beside the service. A Pod is in the Service only while all of its
+containers are ready, and the judge is ready only while the version does well. So one that fails the smoke test from the start
+never gets a request.
+*/ -}}
+{{- $name := include "audit.fullname" . }}
+{{- $canary := printf "%s-canary" $name }}
+{{- range $file := list "configmap" }}
+{{- $map := include (printf "%s/%s.yaml" $.Template.BasePath $file) $ | fromYaml }}
+{{- $_ := set $map.metadata "name" ($map.metadata.name | replace $name $canary) }}
+{{- $_ := set $map.metadata "annotations" (include "audit.canaryHook" "-2" | fromYaml) }}
+{{- if eq $file "configmap" }}
+{{- /* Beside it runs a Pod with the whole pool, and the database gives the role only so many connections. */}}
+{{- $_ := set $map.data "DATABASE_POOL_MAX" "2" }}
+{{- end }}
+---
+{{ toYaml $map }}
+{{ end }}
+{{- $deployment := include (print $.Template.BasePath "/deployment.yaml") . | fromYaml }}
+{{- $_ := set $deployment.metadata "name" $canary }}
+{{- $_ := set $deployment.metadata "annotations" (include "audit.canaryHook" "-1" | fromYaml) }}
+{{- $_ := set $deployment.spec "replicas" 1 }}
+{{- /* Available only after this long without a moment in which it was not ready. */}}
+{{- $_ := set $deployment.spec "minReadySeconds" (int .Values.canary.seconds) }}
+{{- $_ := set $deployment.spec "progressDeadlineSeconds" (add .Values.canary.seconds 70) }}
+{{- $_ := set $deployment.spec.selector.matchLabels "track" "canary" }}
+{{- $_ := set $deployment.spec.template.metadata.labels "track" "canary" }}
+{{- $spec := $deployment.spec.template.spec }}
+{{- range (index $spec.containers 0).envFrom }}
+{{- with .configMapRef }}
+{{- $_ := set . "name" (printf "%s-canary" .name) }}
+{{- end }}
+{{- end }}
+{{- range $spec.volumes }}
+{{- with .configMap }}
+{{- $_ := set . "name" (.name | replace $name $canary) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $spec "volumes" (append $spec.volumes (dict "name" "judge" "emptyDir" (dict "sizeLimit" "1Mi"))) }}
+{{- $_ := set $spec "containers" (append $spec.containers (include "audit.judge" . | fromYaml)) }}
+---
+{{ toYaml $deployment }}
+{{- end }}
+
+{{- define "audit.judge" }}
+name: judge
+image: {{ .Values.smokeTest.image }}
+command:
+  - sh
+  - -c
+  - |
+    trap 'exit 0' TERM
+    api="http://127.0.0.1:{{ .Values.service.port }}"
+    passes() (
+      set -e
+      {{- include "audit.smokeTest" . | nindent 6 }}
+    )
+    # All answers so far and those with 5xx: a real request may fail where the smoke test does not look.
+    counts() { wget -q -T 5 -O - "http://127.0.0.1:{{ .Values.metrics.port }}/metrics" | awk '
+      /^http_requests_total[{]/ { all += $NF; if (/status_code="5/) bad += $NF }
+      END { print all + 0, bad + 0 }'; }
+    while true; do
+      # In the background: "set -e" does not count inside a condition.
+      passes > /tmp/last 2>&1 &
+      if wait $!; then
+        # From here on: while it starts it may well answer 503.
+        [ -e /tmp/passed ] || { echo "passed the smoke test"; counts > /tmp/start; touch /tmp/passed; }
+        set -- $(cat /tmp/start) $(counts)
+        if [ $(($4 - $2)) -ge 5 ] && [ $((($4 - $2) * 20)) -gt $(($3 - $1)) ]; then
+          echo "$(($4 - $2)) of $(($3 - $1)) answers were errors"
+          break
+        fi
+      elif [ -e /tmp/passed ]; then
+        echo "passed before, and now fails at: $(tail -n 1 /tmp/last)"
+        break
+      else
+        echo "fails at: $(tail -n 1 /tmp/last)"
+      fi
+      sleep 3 &
+      wait $!
+    done
+    # No second chance: it leaves the Service, and the sync fails when its time is over.
+    rm -f /tmp/passed
+    sleep 3600 &
+    wait $!
+readinessProbe:
+  exec:
+    command: ["test", "-e", "/tmp/passed"]
+  periodSeconds: 2
+  failureThreshold: 1
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 32Mi
+securityContext:
+  {{- include "audit.containerSecurityContext" . | nindent 2 }}
+volumeMounts:
+  - name: judge
+    mountPath: /tmp
+{{- end }}

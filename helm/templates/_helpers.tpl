@@ -31,3 +31,11 @@ without a token. */}}
 echo "ready";     wget -q -T 5 -O - "$api{{ .Values.probes.readiness.path }}"
 echo "protected"; wget -T 5 -S -O /dev/null "$api/v1/audit" 2>&1 | grep 'HTTP/1.1 401'
 {{- end -}}
+
+{{/* Argo CD makes a canary object in this wave of the sync and removes it once the version is in. One that has failed stays
+until the next sync, to be looked at. */}}
+{{- define "audit.canaryHook" -}}
+argocd.argoproj.io/hook: Sync
+argocd.argoproj.io/sync-wave: {{ . | quote }}
+argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+{{- end -}}

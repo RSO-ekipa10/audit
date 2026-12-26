@@ -353,3 +353,9 @@ once and pushes it to Docker Hub. The steps live in the organization's shared wo
 [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). A push to `main` also releases the version: the pipeline writes the commit and the image digest into the repository
 [`deployments`](https://github.com/RSO-ekipa10/deployments), from where Argo CD brings them into the namespace `prod`, runs
 the smoke test and has a failed version taken back.
+
+An update begins with a canary (`templates/canary.yaml`, ADR-075; `deployments` turns it on): one Pod of the new version gets a
+share of the real requests for a minute. A judge beside the service repeats the smoke test and counts the answers with 5xx.
+Only then does the Deployment get the version; when the canary fails, it stays as it was. A Pod whose smoke test fails from
+the start gets no request at all, since the Service sends them only to Pods whose containers are all ready. With `keda.enabled` there is no canary: a third Pod would
+need more connections than the database allows the role.

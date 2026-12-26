@@ -14,6 +14,13 @@ image:
 # while keda.enabled is true.
 replicaCount: 1
 
+# An update begins with one Pod of the new version that gets a share of the requests for this many seconds, while a judge beside
+# it repeats the smoke test and counts the errors (templates/canary.yaml). Only with Argo CD, which makes and removes it: Helm alone would leave
+# it there. The repository deployments turns it on. With keda.enabled there is none.
+canary:
+  enabled: false
+  seconds: 60
+
 # A second Pod while events wait (README.md, "Scaling on the backlog"). Only for a cluster with KEDA: without it the kind
 # ScaledObject is unknown and the whole sync fails.
 keda:
