@@ -126,7 +126,7 @@ only, the broker, and its own database.
 | `src/main.ts` | Wires it together: configuration, adapters, use cases, web application, graceful shutdown |
 | `migrations/shared`, `migrations/tenant` | Versioned SQL, applied at start under an advisory lock: once to the shared schema, and to every tenant's schema, whose failures hold up no other |
 | `contracts/` | OpenAPI, AsyncAPI and the page that explains the log |
-| `helm/`, `Dockerfile`, `compose.yaml`, `.github/` | The chart (ConfigMap, Deployment, Service, optional NetworkPolicy, smoke test), the image, the local run and the pipeline's caller |
+| `helm/`, `Dockerfile`, `compose.yaml`, `.github/` | The chart (ConfigMap, Deployment, Service, optional NetworkPolicy and ScaledObject, smoke test), the image, the local run and the pipeline's caller |
 | `scripts/e2e-local.mjs` | The end-to-end run against a started service (see "Run and test") |
 | `tests/` | Unit, web, contract and chart tests; `tests/integration` needs Docker for PostgreSQL 18 and NATS |
 
@@ -241,6 +241,57 @@ platform.
   `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. The NetworkPolicy limits only who comes in, so sending needs no rule here;
   the store may need one that lets this namespace in.
 
+## Scaling on the backlog
+
+With `keda.enabled` a second Pod runs while many events wait (ADR-063). It is off by default and in prod, since it needs
+[KEDA](https://keda.sh) in the cluster, which is an add-on of AKS.
+
+- **On what.** On the lag of the four durable consumers, which KEDA reads from the broker's monitoring port: the messages
+  the broker has still to hand out plus those that wait for their acknowledgement. There is one Pod for every 50
+  (`keda.lagThreshold`), and the consumer furthest behind decides. The second Pod comes a little above 50 and goes once the
+  lag has been 50 or less for five minutes.
+- **What counts without being work.** The messages a Pod has fetched, up to 10 per consumer. And every event given back for
+  a later try, because its tenant has no log yet or the database is away: more than 50 of those bring a second Pod that
+  cannot help. It does no harm, and the service's log says what they wait for.
+- **Why it is safe.** Each event is recorded once and each chain stays one line, whichever Pod gets the event (see
+  [Events](#events)). The events of one tenant still line up for its lock, so a burst of a single one gains less.
+- **Why two at most.** Each Pod may open 5 connections (`DATABASE_POOL_MAX`), and
+  [`database`](https://github.com/RSO-ekipa10/database) gives the role of a service 10.
+- **An update has a gap.** For the same reason an update starts no third Pod: an old one goes before a new one comes
+  (`maxSurge: 0`, `maxUnavailable: 1`). When only one runs, nobody can read the log until the new one is ready. No event is
+  lost, they wait on the broker. With `keda.enabled` off the new Pod comes first.
+- **Who sets the count.** Only KEDA. The chart leaves `replicas` out, or Argo CD would put it back to 1 each time, and a
+  count set by hand does not last. KEDA works through a HorizontalPodAutoscaler, `keda-hpa-audit`. It belongs to the
+  ScaledObject and is not in Git; Argo CD neither calls it a difference nor deletes it.
+- **When KEDA cannot read the broker**, the count stays as it is. But the ScaledObject is not ready then, Argo CD calls audit
+  "Degraded", and a version released at that moment may fail.
+
+To show it, in this order:
+
+1. The add-on on: "KEDA on" in the README of
+   [`infrastructure`](https://github.com/RSO-ekipa10/infrastructure#scaling-the-cluster). Without it the cluster does not
+   know the kind ScaledObject, and the sync of audit fails.
+2. One line in `apps/values.yaml` of [`deployments`](https://github.com/RSO-ekipa10/deployments), as a pull request:
+
+   ```yaml
+   services:
+     audit: { settings: { "keda.enabled": true } }
+   ```
+
+3. Watch it while events pour in:
+
+   ```bash
+   kubectl get scaledobject,hpa -n prod      # audit is READY; keda-hpa-audit has four targets, one per consumer
+   kubectl get pods -n prod -l app.kubernetes.io/name=audit --watch
+   ```
+
+4. The line back to `audit: {}`, and wait until `kubectl get scaledobject -n prod` finds nothing. KEDA has to run for that:
+   the object goes only after KEDA has let go of it.
+5. Only now the add-on off ("KEDA off" there). The other way round Git asks for a kind that the cluster no longer knows,
+   and no version of audit gets in any more.
+
+If the add-on stays on for good, `keda.enabled: true` belongs in `helm/values-prod.yaml` instead.
+
 ## Run and test
 
 ```bash
@@ -264,7 +315,8 @@ What [When something fails](#when-something-fails) promises is tested without Do
 Two things are checked by their text only. `tests/web/metrics-wiring.test.ts` reads the metrics lines of `src/main.ts`,
 which is outside the coverage. `tests/chart.test.ts` reads the chart's files for the metrics port and the address of the
 traces: the chart lints and renders without the scrape annotations, the port name, the NetworkPolicy rule or the address,
-and nothing else would notice that Prometheus has stopped scraping or that the traces go nowhere.
+and nothing else would notice that Prometheus has stopped scraping or that the traces go nowhere. It reads the
+ScaledObject too, for which kubeconform has no schema.
 
 **Run it end to end**, with no cluster and no identity provider. Start PostgreSQL and NATS, build the service and start
 it with every setting given, as in production; the key set address is the script's:

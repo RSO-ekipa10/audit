@@ -10,8 +10,31 @@ image:
   pullPolicy: IfNotPresent
 
 # One replica is enough, but more are allowed: appends to one tenant's log are serialized by a PostgreSQL advisory lock
-# per tenant, and every event is recorded once however many Pods consume (the inbox and the unique event id).
+# per tenant, and every event is recorded once however many Pods consume (the inbox and the unique event id). Not used
+# while keda.enabled is true.
 replicaCount: 1
+
+# A second Pod while events wait (README.md, "Scaling on the backlog"). Only for a cluster with KEDA: without it the kind
+# ScaledObject is unknown and the whole sync fails.
+keda:
+  enabled: false
+  # Never 0: the API has to answer.
+  minReplicaCount: 1
+  # Two Pods with DATABASE_POOL_MAX 5 each take the 10 connections that the database allows the role.
+  maxReplicaCount: 2
+  # One Pod for this much lag; of the consumers, the one furthest behind decides. The lag is num_pending plus
+  # num_ack_pending: what the broker has still to hand out and what waits for its acknowledgement. Of the latter up to 10
+  # per Pod are normal, the ones it has fetched, so stay well above 20. Events given back for a later try count as well,
+  # and max_ack_pending -1 sets them no limit: this many of a tenant without a log bring a second Pod that cannot help.
+  lagThreshold: 50
+  # host:port of the broker's monitoring; empty is port 8222 of the Service nats in the release's namespace.
+  monitoringEndpoint: ""
+  # The same as in src/domain/streams.ts.
+  consumers:
+    - { stream: TENANTS, consumer: audit-tenants }
+    - { stream: PAYMENTS, consumer: audit-payments }
+    - { stream: MARKETS, consumer: audit-markets }
+    - { stream: TRADING, consumer: audit-trading }
 
 service:
   port: 8080

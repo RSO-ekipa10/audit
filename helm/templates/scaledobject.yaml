@@ -1,0 +1,34 @@
+{{- if .Values.keda.enabled }}
+# A second Pod while events wait. KEDA makes a HorizontalPodAutoscaler of this, so the Deployment must never get one of its
+# own: the two would pull at the same replica count.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "audit.fullname" . }}
+  labels:
+    {{- include "audit.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "audit.fullname" . }}
+  minReplicaCount: {{ .Values.keda.minReplicaCount }}
+  maxReplicaCount: {{ .Values.keda.maxReplicaCount }}
+  pollingInterval: 30
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          # Events come in bursts; without the wait the Pod would go and come with each of them.
+          stabilizationWindowSeconds: 300
+  # KEDA reads /jsz of the broker's monitoring port, so the broker's NetworkPolicy has to admit kube-system there. "$G" is
+  # the one account of a broker without accounts.
+  triggers:
+    {{- range .Values.keda.consumers }}
+    - type: nats-jetstream
+      metadata:
+        natsServerMonitoringEndpoint: {{ $.Values.keda.monitoringEndpoint | default (printf "nats.%s.svc.cluster.local:8222" $.Release.Namespace) | quote }}
+        account: "$G"
+        stream: {{ .stream | quote }}
+        consumer: {{ .consumer | quote }}
+        lagThreshold: {{ $.Values.keda.lagThreshold | quote }}
+    {{- end }}
+{{- end }}
