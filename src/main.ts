@@ -1,4 +1,6 @@
+import { join } from "node:path";
 import type pg from "pg";
+import { logLevelFile } from "./adapters/config/log-level-file.js";
 import { InboxPurge, inboxKeepMs } from "./adapters/inbox-purge.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
 import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js";
@@ -11,7 +13,7 @@ import { systemClock } from "./adapters/system.js";
 import { traceDatabase } from "./adapters/tracing/database.js";
 import { inSpan } from "./adapters/tracing/span.js";
 import { startTracing } from "./adapters/tracing/tracing.js";
-import { ConfigError, loadConfig } from "./config.js";
+import { ConfigError, LOG_LEVELS, RUNTIME_CONFIG_FILE_NAME, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import { createShutdown, exitWhileStarting, registerShutdownSignals } from "./shutdown.js";
 import { createUseCases } from "./usecases/application.js";
@@ -62,6 +64,14 @@ async function main(): Promise<void> {
   const started = exitWhileStarting(process, logger, (code) => process.exit(code));
   logger.info({ appEnv: config.appEnv }, "Starting audit");
   const tracing = await startTracing({ service: "audit", version: config.version, endpoint: config.tracesEndpoint, tenantOf: tenantOfRequest, logger });
+
+  const levelFile = logLevelFile({
+    path: config.runtimeConfigDir === null || config.logLevelFixed ? null : join(config.runtimeConfigDir, RUNTIME_CONFIG_FILE_NAME),
+    pollMs: config.runtimeConfigPollMs,
+    logger,
+    levels: LOG_LEVELS,
+  });
+  await levelFile.start();
 
   // Adapters. Without a database (local only) the log stays in memory.
   let store: Store;
@@ -154,7 +164,10 @@ async function main(): Promise<void> {
         await recheck?.stop();
         await pool?.end();
       },
-      stopTracing: () => tracing.stop(),
+      stopTracing: () => {
+        levelFile.stop();
+        return tracing.stop();
+      },
     },
     { logger, delayMs: config.shutdownDelayMs, exit: (code) => process.exit(code) },
   );

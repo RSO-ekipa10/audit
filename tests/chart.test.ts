@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { Ajv } from "ajv";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { loadConfig } from "../src/config.js";
+import { LOG_LEVELS, loadConfig } from "../src/config.js";
 import { CONSUMED_STREAMS } from "../src/domain/streams.js";
 
 // What the chart's files say about the metrics port, the address of the traces and the scaling. A chart without the
@@ -19,6 +19,7 @@ interface Values {
   tracing: { endpoint: string };
   podAnnotations: Record<string, string>;
   env: Record<string, string>;
+  runtime: { LOG_LEVEL: string };
   networkPolicy: { enabled: boolean; metrics: { namespace: string } };
 }
 
@@ -223,6 +224,28 @@ describe("values.schema.json", () => {
     const refused = new RegExp(property("podAnnotations").propertyNames?.not?.pattern ?? "$^");
     for (const key of ["prometheus.io/scrape", "prometheus.io/port", "prometheus.io/path"]) expect(refused.test(key), key).toBe(true);
     for (const key of ["checksum/app-env", "example.org/prometheus.io/port", "team.example/owner"]) expect(refused.test(key), key).toBe(false);
+  });
+});
+
+describe("the runtime key", () => {
+  it("is the log level alone, one the service knows, as a text", () => {
+    expect(values.runtime).toEqual({ LOG_LEVEL: "info" });
+    expect(LOG_LEVELS).toContain((parse(chart("values-dev.yaml")) as Values).runtime.LOG_LEVEL);
+    expect(property("runtime")).toMatchObject({ additionalProperties: false, properties: { LOG_LEVEL: { enum: LOG_LEVELS } } });
+  });
+
+  it("is never set through env, which would win over the file and hold it for good", () => {
+    expect(property("env").propertyNames?.not?.enum).toEqual(expect.arrayContaining(["LOG_LEVEL", "RUNTIME_CONFIG_DIR"]));
+    for (const name of ["values.yaml", "values-dev.yaml", "values-prod.yaml"]) expect((parse(chart(name)) as Values).env, name).not.toHaveProperty("LOG_LEVEL");
+  });
+
+  it("reaches the service as a file of a mounted directory, whose change restarts no Pod", () => {
+    const template = chart("templates/runtime-configmap.yaml");
+    expect(template).toContain(`  runtime.json: |\n    {{- toPrettyJson .Values.runtime | nindent 4 }}`);
+    expect(configmap).toContain('RUNTIME_CONFIG_DIR: {{ include "audit.runtimeDir" . | quote }}');
+    expect(deployment).toContain('- name: runtime\n              mountPath: {{ include "audit.runtimeDir" . }}\n              readOnly: true\n');
+    expect(deployment).not.toMatch(/^\s+subPath:/m);
+    expect([...deployment.matchAll(/checksum\/.*/g)].join()).not.toContain("runtime");
   });
 });
 

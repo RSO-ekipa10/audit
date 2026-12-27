@@ -32,6 +32,9 @@ describe("loadConfig", () => {
       port: 8080,
       metricsPort: 9464,
       logLevel: "info",
+      logLevelFixed: false,
+      runtimeConfigDir: null,
+      runtimeConfigPollMs: 10_000,
       tracesEndpoint: null,
       databaseUrl: production.DATABASE_URL,
       databasePoolMax: 5,
@@ -137,6 +140,13 @@ describe("loadConfig", () => {
   it("checks the log level", () => {
     expect(loadConfig({ ...production, LOG_LEVEL: "debug" }).logLevel).toBe("debug");
     expect(problemsOf({ ...production, LOG_LEVEL: "loud" })[0]).toMatch(/^LOG_LEVEL must be one of: fatal, error/);
+  });
+
+  it("lets the mounted file change the log level, unless the environment set it", () => {
+    expect(loadConfig(production)).toMatchObject({ runtimeConfigDir: null, logLevelFixed: false });
+    const mounted = loadConfig({ ...production, RUNTIME_CONFIG_DIR: "/etc/audit/runtime", RUNTIME_CONFIG_POLL_MS: "2000", LOG_LEVEL: "info" });
+    expect(mounted).toMatchObject({ runtimeConfigDir: "/etc/audit/runtime", runtimeConfigPollMs: 2000, logLevelFixed: true });
+    expect(problemsOf({ ...production, RUNTIME_CONFIG_POLL_MS: "10" })).toEqual(["RUNTIME_CONFIG_POLL_MS must be an integer from 1000 to 3600000"]);
   });
 
   it("trims values and treats a blank one as missing", () => {

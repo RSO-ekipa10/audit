@@ -24,7 +24,8 @@ spec:
       labels:
         {{- include "audit.selectorLabels" . | nindent 8 }}
       annotations:
-        # Environment is read at start only, so a ConfigMap change has to restart the Pods.
+        # Environment is read at start only, so a change of this ConfigMap has to restart the Pods. Not of the one with the
+        # runtime keys, which the service reads while it runs.
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         # Prometheus scrapes the Pod itself on its metrics port; the Service has no such port.
         prometheus.io/scrape: "true"
@@ -89,6 +90,10 @@ spec:
             - name: app-secrets
               mountPath: /run/secrets/app
               readOnly: true
+            # The whole directory, never a subPath: only a directory mount sees the ConfigMap's updates.
+            - name: runtime
+              mountPath: {{ include "audit.runtimeDir" . }}
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir:
@@ -100,3 +105,6 @@ spec:
             # Without the Secret the directory is empty, and the service stops and names what it lacks.
             optional: true
             defaultMode: 0400
+        - name: runtime
+          configMap:
+            name: {{ include "audit.fullname" . }}-runtime

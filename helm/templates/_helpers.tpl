@@ -17,6 +17,11 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
+{{/* Where the runtime ConfigMap is mounted, as a directory. */}}
+{{- define "audit.runtimeDir" -}}
+/etc/audit/runtime
+{{- end -}}
+
 {{/* Restricted container security context, shared by every container. */}}
 {{- define "audit.containerSecurityContext" -}}
 allowPrivilegeEscalation: false

@@ -120,6 +120,7 @@ only, the broker, and its own database.
 | `src/adapters/memory/` | A store in memory that behaves like the PostgreSQL one, for `APP_ENV=local` and the unit tests |
 | `src/adapters/nats/`, `src/adapters/events/` | The durable consumers, and what becomes of a delivery: acknowledged, sent again after a wait, or terminated |
 | `src/adapters/inbox-purge.ts` | The hourly deletion of old inbox rows |
+| `src/adapters/config/` | The mounted file with the log level, followed while the service runs |
 | `src/adapters/metrics/` | The request metrics: the registry, the hook that counts every answer and the listener of `GET /metrics` |
 | `src/adapters/tracing/` | The spans of requests, events, statements and fetches, and where they are sent |
 | `src/web/` | The Fastify application: the token check (`auth.ts`, `signing-keys.ts`), the limit at the door (`load-shedding.ts`), problem details, the probes and the two audit routes |
@@ -147,7 +148,9 @@ only, the broker, and its own database.
 | `AUTH_JWKS_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` | Where the token signing keys are, the issuer and the audience (`chance`); required; tokens are always verified |
 | `AUTH_ROLES_CLAIM`, `AUTH_TENANT_CLAIM` | Claim paths, default `realm_access.roles` (read for `platform-admin` only) and `organization` (exactly one organization; its group `/tenant-admin` or `/trader` in `organization.<alias>.groups` is the tenant role, token contract v2) |
 | `SHUTDOWN_DELAY_MS` | After SIGTERM, how long readiness answers 503 before the server closes; default 5000 (0 locally), at most 15000 |
-| `LOG_LEVEL` | `fatal` to `silent`, default `info` |
+| `LOG_LEVEL` | `fatal` to `silent`, default `info`. Set here it stays; the chart leaves it to `runtime.json`, which can change it at any time |
+| `RUNTIME_CONFIG_DIR` | The mounted directory of `runtime.json`; the chart sets it. Without it the log level stays that of the start |
+| `RUNTIME_CONFIG_POLL_MS` | How often that file is read besides the watch, default 10000 (1000 to 3600000) |
 | `SERVICE_VERSION` | The running version, in every log line (`version`), in the metric `service_info` and in the traces; default `unknown`. The image sets it itself, from its build argument `VERSION` (the commit) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Where the traces go, e.g. `http://tempo:4318`: the base address of a receiver of OTLP over HTTP. Without it none are sent (see "Traces") |
 
@@ -164,6 +167,13 @@ which every child process inherits. The service reads it once, at start; the wor
 `AUTH_ISSUER` in `helm/values-prod.yaml` is empty on purpose: its value, `https://<public host>/realms/chance`, comes
 from the pipeline's public host. A version without it stops at start with "AUTH_ISSUER is required" (the old Pods
 go on serving and the version is taken back) instead of answering every token with 401.
+
+**Changing the log level** needs no restart in the cluster. `LOG_LEVEL` is a runtime key there (ADR-037): the chart
+renders its value `runtime` into `runtime.json` of a ConfigMap of its own, and the service follows the mounted file
+([`src/adapters/config/log-level-file.ts`](src/adapters/config/log-level-file.ts)). One line among the settings of audit in
+`apps/values.yaml` of [`deployments`](https://github.com/RSO-ekipa10/deployments) does it, about a minute after Argo CD has
+seen it: `"runtime.LOG_LEVEL": debug`. A level that does not exist is refused by the chart, and in a file made by hand it
+changes nothing and gets a warning.
 
 ## Metrics
 

@@ -70,7 +70,6 @@ env:
   # audit consumes events and publishes none, and it calls no other service: besides NATS the only address is the
   # identity provider's key set.
   APP_ENV: production
-  LOG_LEVEL: info
   NATS_URL: nats://nats:4222
   # Max age of the streams audit reads, which their publishers set to the same value; the ids of handled events are kept a
   # day longer. Never lower than the publishers'.
@@ -88,9 +87,16 @@ env:
   MAX_REQUESTS_IN_FLIGHT: "100"
   MAX_REQUESTS_IN_FLIGHT_PER_TENANT: "50"
   MAX_EVENT_LOOP_DELAY_MS: "500"
+  # The mounted file of `runtime` is also read this often: a ConfigMap update swaps a link, which a watch can miss.
+  RUNTIME_CONFIG_POLL_MS: "10000"
   # Drain after SIGTERM: readiness answers 503 and the Pod keeps serving this long before it closes. Together with the
   # 10 seconds a close may take it has to fit into terminationGracePeriodSeconds (30 in the Deployment).
   SHUTDOWN_DELAY_MS: "5000"
+
+# Runtime keys (ADR-037), rendered as runtime.json into a second ConfigMap and mounted as a directory. The service reads the
+# file again when it changes, so a change needs no restart.
+runtime:
+  LOG_LEVEL: info
 
 resources:
   requests:
