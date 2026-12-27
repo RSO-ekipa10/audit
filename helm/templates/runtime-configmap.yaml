@@ -1,0 +1,11 @@
+# What changes while the Pods run: the runtime key LOG_LEVEL (ADR-037). A ConfigMap of its own, which the Pods' config
+# checksum leaves out: the service watches the mounted file, so a change needs no restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "audit.fullname" . }}-runtime
+  labels:
+    {{- include "audit.labels" . | nindent 4 }}
+data:
+  runtime.json: |
+    {{- toPrettyJson .Values.runtime | nindent 4 }}

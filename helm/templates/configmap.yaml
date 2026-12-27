@@ -13,6 +13,8 @@ data:
   {{- with .Values.tracing.endpoint }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ . | quote }}
   {{- end }}
+  # Where the second ConfigMap (runtime-configmap.yaml) is mounted.
+  RUNTIME_CONFIG_DIR: {{ include "audit.runtimeDir" . | quote }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

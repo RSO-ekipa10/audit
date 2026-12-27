@@ -13,6 +13,7 @@
     "tracing",
     "existingSecret",
     "env",
+    "runtime",
     "resources",
     "probes",
     "networkPolicy",
@@ -193,7 +194,7 @@
     },
     "env": {
       "type": "object",
-      "description": "Non-secret settings only. Secrets belong in the Secret named by existingSecret, the two ports and the address of the traces have values of their own, and the image itself says which version it is.",
+      "description": "Non-secret settings only. Secrets belong in the Secret named by existingSecret, the two ports and the address of the traces have values of their own, and the image itself says which version it is. The log level belongs in runtime: set here, the environment would win over the watched file and freeze it.",
       "propertyNames": {
         "pattern": "^[A-Z][A-Z0-9_]*$",
         "not": {
@@ -203,12 +204,36 @@
             "PORT",
             "METRICS_PORT",
             "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "SERVICE_VERSION"
+            "SERVICE_VERSION",
+            "RUNTIME_CONFIG_DIR",
+            "LOG_LEVEL"
           ]
         }
       },
       "additionalProperties": {
         "type": "string"
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "description": "Runtime keys (ADR-037), rendered into runtime.json of a ConfigMap that is mounted as a directory and watched.",
+      "additionalProperties": false,
+      "required": [
+        "LOG_LEVEL"
+      ],
+      "properties": {
+        "LOG_LEVEL": {
+          "type": "string",
+          "enum": [
+            "fatal",
+            "error",
+            "warn",
+            "info",
+            "debug",
+            "trace",
+            "silent"
+          ]
+        }
       }
     },
     "resources": {

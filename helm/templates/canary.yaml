@@ -12,7 +12,7 @@ never gets a request.
 */ -}}
 {{- $name := include "audit.fullname" . }}
 {{- $canary := printf "%s-canary" $name }}
-{{- range $file := list "configmap" }}
+{{- range $file := list "configmap" "runtime-configmap" }}
 {{- $map := include (printf "%s/%s.yaml" $.Template.BasePath $file) $ | fromYaml }}
 {{- $_ := set $map.metadata "name" ($map.metadata.name | replace $name $canary) }}
 {{- $_ := set $map.metadata "annotations" (include "audit.canaryHook" "-2" | fromYaml) }}
