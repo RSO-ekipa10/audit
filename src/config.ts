@@ -4,7 +4,10 @@
 
 import { SecretFilesError, withSecretFiles } from "./secret-files.js";
 
-const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"];
+/** The file in RUNTIME_CONFIG_DIR with the runtime key LOG_LEVEL (ADR-037). */
+export const RUNTIME_CONFIG_FILE_NAME = "runtime.json";
+
+export const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"];
 
 export interface AuthConfig {
   jwksUrl: string;
@@ -24,6 +27,12 @@ export interface Config {
   /** Where the listener of GET /metrics binds; never the API port. */
   metricsPort: number;
   logLevel: string;
+  /** The environment set LOG_LEVEL, so the mounted file does not change it. */
+  logLevelFixed: boolean;
+  /** The mounted directory of runtime.json; null: no file is read. */
+  runtimeConfigDir: string | null;
+  /** The file is also read this often, since a ConfigMap update swaps a link that a watch can miss. */
+  runtimeConfigPollMs: number;
   /** Where the traces go (OTLP over HTTP); null sends none. */
   tracesEndpoint: string | null;
   /** Null only in local mode: the service then keeps its data in memory. */
@@ -134,6 +143,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     metricsPort,
     logLevel,
+    logLevelFixed: text("LOG_LEVEL") !== undefined,
+    runtimeConfigDir: text("RUNTIME_CONFIG_DIR") ?? null,
+    runtimeConfigPollMs: integer("RUNTIME_CONFIG_POLL_MS", 10_000, 1000, 3_600_000),
     tracesEndpoint: url("OTEL_EXPORTER_OTLP_ENDPOINT", ["http:", "https:"], text("OTEL_EXPORTER_OTLP_ENDPOINT")),
     databaseUrl,
     databasePoolMax: integer("DATABASE_POOL_MAX", 5, 1, 50),
