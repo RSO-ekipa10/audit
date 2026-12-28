@@ -274,7 +274,7 @@ With `keda.enabled` a second Pod runs while many events wait (ADR-063). It is of
 - **Why it is safe.** Each event is recorded once and each chain stays one line, whichever Pod gets the event (see
   [Events](#events)). The events of one tenant still line up for its lock, so a burst of a single one gains less.
 - **Why two at most.** Each Pod may open 5 connections (`DATABASE_POOL_MAX`), and
-  [`database`](https://github.com/RSO-ekipa10/database) gives the role of a service 10.
+  [`database`](https://github.com/RSO-ekipa10/database) gives the role of audit 13: enough for two and for the canary of an update, not for a third.
 - **An update has a gap.** For the same reason an update starts no third Pod: an old one goes before a new one comes
   (`maxSurge: 0`, `maxUnavailable: 1`). When only one runs, nobody can read the log until the new one is ready. No event is
   lost, they wait on the broker. With `keda.enabled` off the new Pod comes first.
@@ -391,8 +391,8 @@ the smoke test and has a failed version taken back.
 An update begins with a canary (`templates/canary.yaml`, ADR-075; `deployments` turns it on): one Pod of the new version gets a
 share of the real requests for a minute. A judge beside the service repeats the smoke test and counts the answers with 5xx.
 Only then does the Deployment get the version; when the canary fails, it stays as it was. A Pod whose smoke test fails from
-the start gets no request at all, since the Service sends them only to Pods whose containers are all ready. With `keda.enabled` there is no canary: a third Pod would
-need more connections than the database allows the role.
+the start gets no request at all, since the Service sends them only to Pods whose containers are all ready. With `keda.enabled` there is no canary: beside two Pods
+it would leave the role no connection to spare.
 
 In `prod` a NetworkPolicy closes the Pods in both directions. In come the gateway, Prometheus and the smoke test; out go
 calls to PostgreSQL, NATS and `identity`, traces, and questions to the cluster's DNS. The log holds what happened in every

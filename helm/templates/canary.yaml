@@ -4,7 +4,7 @@ An update begins with one Pod of the new version beside the old ones (ADR-075). 
 so it gets a share of the requests: half of them with one old Pod, a third with two. Argo CD makes it before anything
 else of the version (the waves) and waits until it has been ready for canary.seconds. Only then does the Deployment get the
 new version. When the canary fails, nothing else has changed.
-Not with KEDA: its second Pod and a canary would need more connections than the database allows the role.
+Not with KEDA: beside its two Pods a canary would leave the database role no connection to spare.
 
 It is the Deployment, with ConfigMaps of its own and a judge beside the service. A Pod is in the Service only while all of its
 containers are ready, and the judge is ready only while the version does well. So one that fails the smoke test from the start

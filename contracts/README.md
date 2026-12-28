@@ -33,9 +33,9 @@ One JetStream stream per publisher (ADR-053), and on each one durable pull consu
 
 | Stream | Subjects | Events audit knows (any other is recorded too) |
 |---|---|---|
-| `TENANTS` | `chance.tenants.>` | TenantCreated, MemberJoined, MemberRoleChanged |
+| `TENANTS` | `chance.tenants.>` | TenantCreated, TenantSuspended, TenantReactivated, MemberJoined, MemberRoleChanged |
 | `PAYMENTS` | `chance.payments.>` | DepositSucceeded, DepositFailed, WithdrawalSucceeded, WithdrawalFailed |
-| `MARKETS` | `chance.markets.>` | MarketOpened, MarketClosed, MarketResolved |
+| `MARKETS` | `chance.markets.>` | MarketOpened, MarketClosed, MarketResolved, ShareLinkCreated, ShareLinkRevoked |
 | `TRADING` | `chance.trading.>` | MarketFunded, TradeExecuted, MarketSettled, WithdrawalRefunded |
 
 A message is acknowledged once its entry is committed, and the event id is stored in that same transaction (an inbox),

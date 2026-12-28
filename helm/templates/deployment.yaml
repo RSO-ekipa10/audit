@@ -10,7 +10,7 @@ spec:
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      # Two Pods may hold all 10 connections of the database role, so a third gets none.
+      # Two Pods may hold 10 of the 13 connections of the database role, too many for a third.
       maxSurge: 0
       maxUnavailable: 1
   {{- else }}
