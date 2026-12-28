@@ -1,6 +1,9 @@
 {{- if .Values.networkPolicy.enabled }}
 # Only the API gateway may reach the HTTP port (the smoke test Pod of this release is admitted as well), and only the
-# namespace of Prometheus the metrics port.
+# namespace of Prometheus the metrics port. Out go only the calls that audit makes; the internet and the metadata address of
+# the node, which hands out the node's identity, are shut.
+#
+# A canary Pod has the same labels, so all of it holds there too; its judge asks over the loopback, which no policy sees.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -11,7 +14,12 @@ spec:
   podSelector:
     matchLabels:
       {{- include "audit.selectorLabels" . | nindent 6 }}
-  policyTypes: ["Ingress"]
+    # The smoke test has the labels of the service as well, and calls it through the Service.
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values: [smoke-test]
+  policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
         - namespaceSelector:
@@ -34,5 +42,35 @@ spec:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.metrics.namespace | quote }}
       ports:
         - port: metrics
+          protocol: TCP
+  egress:
+    {{- range $app, $port := .Values.networkPolicy.egress.apps }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $app | quote }}
+      ports:
+        - port: {{ $port }}
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.tracing.endpoint }}
+    # Any Pod of that namespace: which of them takes the traces is the business of that chart.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.networkPolicy.egress.tracesNamespace | quote }}
+      ports:
+        - port: {{ include "audit.portOf" . }}
+          protocol: TCP
+    {{- end }}
+    # The cluster's DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
           protocol: TCP
 {{- end }}

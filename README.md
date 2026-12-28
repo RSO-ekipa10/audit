@@ -254,8 +254,8 @@ platform.
   or a user id. A failed span has the code or the class of the error (`error.type`), never its message.
 - **No span** for the probes, for `/metrics` and for the wait for the next event.
 - **In the chart** the address is the value `tracing.endpoint`, empty by default and rendered as
-  `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. The NetworkPolicy limits only who comes in, so sending needs no rule here;
-  the store may need one that lets this namespace in.
+  `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. With it, the NetworkPolicy opens the way to its port in the namespace
+  `networkPolicy.egress.tracesNamespace` (`monitoring`); the store may need a rule that lets this namespace in.
 
 ## Scaling on the backlog
 
@@ -391,3 +391,8 @@ share of the real requests for a minute. A judge beside the service repeats the 
 Only then does the Deployment get the version; when the canary fails, it stays as it was. A Pod whose smoke test fails from
 the start gets no request at all, since the Service sends them only to Pods whose containers are all ready. With `keda.enabled` there is no canary: a third Pod would
 need more connections than the database allows the role.
+
+In `prod` a NetworkPolicy closes the Pods in both directions. In come the gateway, Prometheus and the smoke test; out go
+calls to PostgreSQL, NATS and `identity`, traces, and questions to the cluster's DNS. The log holds what happened in every
+organization, so a Pod that somebody took over must have nowhere to send it: the internet is shut, and so is the metadata
+address of the node. Whatever audit is to call from now on needs its line in `networkPolicy.egress.apps`.

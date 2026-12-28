@@ -124,8 +124,8 @@ probes:
     periodSeconds: 10
     failureThreshold: 3
 
-# Admits only the API gateway to the HTTP port and Prometheus' namespace to the metrics port; needs a network policy
-# engine in the cluster.
+# Admits only the API gateway to the HTTP port and Prometheus' namespace to the metrics port, and lets audit out only to
+# what it calls. Needs a network policy engine in the cluster.
 networkPolicy:
   enabled: false
   gatewayNamespaceLabels:
@@ -135,6 +135,15 @@ networkPolicy:
   # Selected by its kubernetes.io/metadata.name label, which every namespace carries.
   metrics:
     namespace: monitoring
+  egress:
+    # Pods of the release's namespace by their label app.kubernetes.io/name, each with the port of the container. A new
+    # address among the settings above needs its line here.
+    apps:
+      postgres: 5432
+      nats: 4222
+      identity: 8080
+    # Where the store of the traces runs; open only with tracing.endpoint, on the port named there.
+    tracesNamespace: monitoring
 
 # Smoke test of every deploy, through the Service: the service is ready, and its API refuses a request without a token.
 smokeTest:
