@@ -107,6 +107,8 @@ resources:
   limits:
     memory: 256Mi
 
+# The kubelet gives an answer one second unless told otherwise. Readiness asks the database, for whose connection the
+# service waits up to 3 s: a database that is only slow must not take the Pod out of the Service.
 probes:
   startup:
     path: /health/startup
@@ -115,6 +117,7 @@ probes:
   readiness:
     path: /health/ready
     periodSeconds: 10
+    timeoutSeconds: 4
     failureThreshold: 3
   liveness:
     path: /health/live

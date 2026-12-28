@@ -20,6 +20,7 @@ interface Values {
   podAnnotations: Record<string, string>;
   env: Record<string, string>;
   runtime: { LOG_LEVEL: string };
+  probes: Record<string, { periodSeconds: number; timeoutSeconds?: number }>;
   networkPolicy: { enabled: boolean; metrics: { namespace: string } };
 }
 
@@ -126,6 +127,15 @@ describe("the Secret", () => {
 
   it("can be read by the user of the service through its group alone", () => {
     expect(code).toMatch(/runAsUser: 1000\n\s+runAsGroup: 1000\n\s+fsGroup: 1000\n/);
+  });
+});
+
+describe("the readiness probe", () => {
+  it("waits longer than the 3 s its question to the database may take, and answers before the next one", () => {
+    const { timeoutSeconds, periodSeconds } = values.probes["readiness"] ?? { periodSeconds: 0 };
+    expect(timeoutSeconds).toBe(4);
+    expect(timeoutSeconds).toBeLessThan(periodSeconds);
+    expect(deployment).toMatch(/readinessProbe:\n(?: {12}.*\n)*? {12}timeoutSeconds: \{\{ \.Values\.probes\.readiness\.timeoutSeconds \}\}\n/);
   });
 });
 
