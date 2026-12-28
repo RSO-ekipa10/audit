@@ -1,30 +1,63 @@
-import type { AuditEntry } from "../domain/audit-entry.js";
+import type { AuditEntry, ChainHead } from "../domain/audit-entry.js";
 import { ChainVerifier } from "../domain/hash-chain.js";
 import type { VerifyResult } from "../domain/hash-chain.js";
 import type { UseCaseDeps } from "./ports.js";
 
 /** Entries per read: the log is never in memory whole. */
 export const VERIFY_PAGE_SIZE = 500;
+/** Entries per check: about 5 s of hashing, well within the 30 s after which the gateway gives up. */
+export const VERIFY_MAX_ENTRIES = 100_000;
+
+export interface VerifyOptions {
+  /** The last entry of the piece before, with the hash it had; the check starts with the next one. Without it at seq 1. */
+  after?: ChainHead | null | undefined;
+  /** The check ends early once this is aborted: nobody waits for the answer any more. */
+  signal?: AbortSignal | undefined;
+  maxEntries?: number | undefined;
+  pageSize?: number;
+}
+
+export interface VerifiedPiece extends VerifyResult {
+  /** The `after` of the next piece, also past a break; null when the check has reached the end of the log. */
+  next: ChainHead | null;
+}
 
 /**
- * Recomputes a tenant's hash chain from seq 1 to the end: no gap in the numbers, every entry linked to the hash before
- * it, every stored hash the hash of its fields. The log is read a page at a time and each page in a transaction of its
- * own, so a check borrows a pooled connection per page and never keeps one for the length of the log; the consumers and
- * the readiness probe always find one. Reading in pieces is sound because the log only grows: entries appended meanwhile
- * are checked when the read reaches them. A log without entries is valid; a tenant without a log is TenantNotReady.
+ * Recomputes a piece of a tenant's hash chain, from seq 1 or after a given entry: no gap in the numbers, every entry
+ * linked to the hash before it, every stored hash the hash of its fields. A log only grows, so checking all of it in one
+ * go would sooner or later take longer than anybody waits.
+ *
+ * The entry a piece starts after has to be in the log with the hash given for it, or the pieces would not add up: it is
+ * the first broken one when it was changed or cut off since. Its fields were checked by the piece before.
+ *
+ * The log is read a page at a time and each page in a transaction of its own, so a check borrows a pooled connection per
+ * page and never keeps one for its whole length; the consumers and the readiness probe always find one. Entries appended
+ * meanwhile are checked when the read reaches them. A log without entries is valid; a tenant without a log is
+ * TenantNotReady.
  */
-export async function verifyAuditChain(deps: UseCaseDeps, tenantId: string, pageSize: number = VERIFY_PAGE_SIZE): Promise<VerifyResult> {
-  // A page of nothing would end the loop at once and call any log valid.
-  if (!Number.isInteger(pageSize) || pageSize < 1) throw new RangeError("The page size must be a whole number, 1 or more");
-  const verifier = new ChainVerifier();
-  let checkedTo = 0;
-  let page: AuditEntry[];
+export async function verifyAuditChain(deps: UseCaseDeps, tenantId: string, options: VerifyOptions = {}): Promise<VerifiedPiece> {
+  const { after = null, signal, maxEntries = VERIFY_MAX_ENTRIES, pageSize = VERIFY_PAGE_SIZE } = options;
+  // Reading nothing would end the loop at once and call any log valid.
+  for (const size of [maxEntries, pageSize]) if (!Number.isInteger(size) || size < 1) throw new RangeError("The size of a page or a piece must be a whole number, 1 or more");
+  const read = (afterSeq: number, limit: number): Promise<AuditEntry[]> =>
+    deps.store.tenantTransaction(tenantId, ({ entries }) => entries.readChain(afterSeq, limit));
+
+  if (after !== null) {
+    const [start] = await read(after.seq - 1, 1);
+    if (start?.seq !== after.seq || start.hash !== after.hash) return { valid: false, entries: 0, brokenAtSeq: after.seq, next: null };
+  }
+  const verifier = new ChainVerifier(after);
+  const checkedTo = (): number => verifier.last?.seq ?? 0;
+  let left = maxEntries;
+  let more: boolean;
   do {
-    const afterSeq = checkedTo;
-    page = await deps.store.tenantTransaction(tenantId, ({ entries }) => entries.readChain(afterSeq, pageSize));
+    const limit = Math.min(pageSize, left);
+    const page = await read(checkedTo(), limit);
     for (const entry of page) verifier.push(entry);
-    checkedTo = page.at(-1)?.seq ?? checkedTo;
+    left -= page.length;
     // A full page may have more behind it; a log that ends on a page boundary costs one empty read.
-  } while (page.length >= pageSize);
-  return verifier.result();
+    more = page.length >= limit;
+  } while (more && left > 0 && !signal?.aborted);
+  if (more && !signal?.aborted) more = (await read(checkedTo(), 1)).length > 0;
+  return { ...verifier.result(), next: more ? verifier.last : null };
 }

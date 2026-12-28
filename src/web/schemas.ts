@@ -44,6 +44,9 @@ const entry = {
   },
 } as const;
 
+/** Where the next piece of a verification starts; its fields are the parameters of that request. */
+const next = { type: ["object", "null"], properties: { after: { type: "integer" }, hash: { type: "string" } } } as const;
+
 export const schemas = {
   health: {
     response: {
@@ -76,10 +79,18 @@ export const schemas = {
     },
   },
   verify: {
+    querystring: {
+      type: "object",
+      properties: {
+        after: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+        hash: { type: "string", pattern: "^[0-9a-f]{64}$" },
+      },
+      dependencies: { after: ["hash"], hash: ["after"] },
+    },
     response: {
       200: {
         type: "object",
-        properties: { valid: { type: "boolean" }, entries: { type: "integer" }, brokenAtSeq: { type: ["integer", "null"] } },
+        properties: { valid: { type: "boolean" }, entries: { type: "integer" }, brokenAtSeq: { type: ["integer", "null"] }, next },
       },
       ...errorResponses,
     },

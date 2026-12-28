@@ -248,13 +248,65 @@ describe("GET /v1/audit/verify", () => {
   it("recomputes the chain of the caller's tenant, and of no other", async () => {
     const response = await asAdmin(VERIFY);
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ valid: true, entries: 4, brokenAtSeq: null });
+    expect(response.body).toEqual({ valid: true, entries: 4, brokenAtSeq: null, next: null });
     expect(responseErrors(VERIFY, "get", 200, response.body)).toEqual([]);
-    expect((await get(VERIFY, await adminOf(TENANT_B))).body).toEqual({ valid: true, entries: 2, brokenAtSeq: null });
+    expect((await get(VERIFY, await adminOf(TENANT_B))).body).toEqual({ valid: true, entries: 2, brokenAtSeq: null, next: null });
   });
 
-  it("ignores a query: there is nothing to filter", async () => {
-    expect((await asAdmin(`${VERIFY}?limit=0&type=x`)).body).toEqual({ valid: true, entries: 4, brokenAtSeq: null });
+  it("goes through a longer log piece by piece, each from where the one before ended", async () => {
+    const small = await createHarness({ verifyMaxEntries: 2 });
+    for (const event of [tenantCreated(TENANT_A, 1), ...[2, 3, 4, 5].map((n) => cloudEvent({ id: eventId(n) }))]) await small.record(event);
+    const headers = await small.bearer({ roles: ["tenant-admin"], organization: [TENANT_A] });
+    const ask = async (query = "") => {
+      const response = await small.app.inject({ method: "GET", url: `${VERIFY}${query}`, headers });
+      expect(responseErrors(VERIFY, "get", response.statusCode, response.json())).toEqual([]);
+      return response.json<{ valid: boolean; entries: number; next: { after: number; hash: string } | null }>();
+    };
+
+    const pieces = [await ask()];
+    for (let next = pieces[0]?.next; next; next = pieces.at(-1)?.next) pieces.push(await ask(`?after=${next.after}&hash=${next.hash}`));
+    await small.app.close();
+
+    expect(pieces.map(({ valid, entries, next }) => [valid, entries, next?.after])).toEqual([[true, 2, 2], [true, 2, 4], [true, 1, undefined]]);
+  });
+
+  it("takes a place in the log only whole and well formed, and ignores every other parameter", async () => {
+    const hash = "a".repeat(64);
+    for (const [query, field] of [["after=2", "hash"], [`hash=${hash}`, "after"], [`after=0&hash=${hash}`, "after"], [`after=x&hash=${hash}`, "after"], ["after=2&hash=abc", "hash"]] as const) {
+      const refused = await asAdmin(`${VERIFY}?${query}`);
+      expect(refused, query).toMatchObject({ status: 400, body: { code: "validation_failed", errors: [{ field }] } });
+      expect(responseErrors(VERIFY, "get", 400, refused.body)).toEqual([]);
+    }
+    expect((await asAdmin(`${VERIFY}?limit=0&type=x`)).body).toEqual({ valid: true, entries: 4, brokenAtSeq: null, next: null });
+    // An entry that is not in the log with this hash is an answer, no mistake of the caller.
+    expect((await asAdmin(`${VERIFY}?after=2&hash=${hash}`)).body).toEqual({ valid: false, entries: 0, brokenAtSeq: 2, next: null });
+  });
+
+  it("stops when the caller hangs up, and not before", async () => {
+    const own = await createHarness();
+    await own.record(tenantCreated(TENANT_A, 1));
+    const headers = await own.bearer({ roles: ["tenant-admin"], organization: [TENANT_A] });
+    const address = await own.app.listen({ port: 0, host: "127.0.0.1" });
+    const signals: (AbortSignal | undefined)[] = [];
+    const verify = own.useCases.verifyChain.bind(own.useCases);
+    const caller = new AbortController();
+    let mayAnswer: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (mayAnswer = resolve));
+    own.useCases.verifyChain = async (tenantId, options) => {
+      signals.push(options?.signal);
+      await held;
+      return verify(tenantId, options);
+    };
+
+    const request = fetch(`${address}${VERIFY}`, { headers, signal: caller.signal }).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]?.aborted).toBe(false);
+    caller.abort();
+    await request;
+    await vi.waitFor(() => expect(signals[0]?.aborted).toBe(true));
+    mayAnswer();
+
+    await own.app.close();
   });
 
   it("answers 503 verify_busy with Retry-After to a second check of a tenant and to one over the service's limit, and 200 again after them", async () => {

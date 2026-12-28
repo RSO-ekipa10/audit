@@ -132,7 +132,7 @@ async function main(): Promise<void> {
       tenantClaim: config.auth.tenantClaim,
     },
     health: { ping: () => store.ping(), isDraining: () => shuttingDown, refusedConsumers: () => consumer?.refused() ?? [] },
-    useCases: createUseCases(deps),
+    useCases: createUseCases(deps, { verifyMaxEntries: config.verifyMaxEntries }),
   });
 
   // A listener of its own: the API port, which the gateway routes to, never serves /metrics.

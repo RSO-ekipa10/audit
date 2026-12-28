@@ -175,7 +175,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
       expect(log.find((entry) => entry.eventId === eventId(3))).toMatchObject({ source: "/chance/markets", subject: "m-1", actor: "admin-1", correlationId: "corr", causationId: "cause" });
       expect(log.find((entry) => entry.eventId === eventId(5))).toMatchObject({ eventType: "si.chance.future.WidgetRetired.v9", payload: ["anything", 1] });
       expect(verifyChain(log)).toEqual({ valid: true, entries: 5, brokenAtSeq: null });
-      expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 5, brokenAtSeq: null });
+      expect(await useCases().verifyChain(id)).toMatchObject({ valid: true, entries: 5, brokenAtSeq: null });
       await nothingPending();
     });
   });
@@ -240,7 +240,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     });
     // A consumer that began at the start of its stream would have met every earlier event again.
     expect(linesSince(mark, "info").filter((line) => line.message?.startsWith("This consumer handled an event with this id before"))).toEqual([]);
-    expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 3, brokenAtSeq: null });
+    expect(await useCases().verifyChain(id)).toMatchObject({ valid: true, entries: 3, brokenAtSeq: null });
   });
 
   it("record an event in the trace that its header names, statement by statement, with no value in it and no trace in the entry", async () => {
@@ -258,7 +258,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
       await publish("markets", "MarketOpened", id, eventId(72), { marketId: "m-8" });
       const log = await logHas(id, 3);
       expect(JSON.stringify(log)).not.toContain(traceId);
-      expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 3, brokenAtSeq: null });
+      expect(await useCases().verifyChain(id)).toMatchObject({ valid: true, entries: 3, brokenAtSeq: null });
       await nothingPending();
     } finally {
       await consumers.stop();
@@ -340,7 +340,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
       await settles(() => logHas(id, 5), 20_000);
       await nothingPending();
     });
-    expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 5, brokenAtSeq: null });
+    expect(await useCases().verifyChain(id)).toMatchObject({ valid: true, entries: 5, brokenAtSeq: null });
   });
 
   it("drop an event with a lone surrogate in its id or its data, which PostgreSQL could not keep as it was, and record the one behind it", async () => {
@@ -358,7 +358,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
       await nothingPending([streamOf("tenants"), streamOf("markets")]);
     });
     expect(linesSince(mark, "error")).toHaveLength(3);
-    expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 2, brokenAtSeq: null });
+    expect(await useCases().verifyChain(id)).toMatchObject({ valid: true, entries: 2, brokenAtSeq: null });
   });
 
   it("share the events between two Pods, record each once and keep the chain of every tenant whole", async () => {
@@ -395,7 +395,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
       for (const id of ids) {
         const log = await logHas(id, 25);
         expect(log.map((entry) => entry.eventId).sort()).toEqual(recorded.get(id));
-        expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 25, brokenAtSeq: null });
+        expect(await useCases().verifyChain(id)).toMatchObject({ valid: true, entries: 25, brokenAtSeq: null });
       }
       await nothingPending();
     } finally {
@@ -443,7 +443,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
       await publish("trading", "TradeExecuted", id, eventId(52), { marketId: "m-6", userId: "user-2" });
       const log = await settles(() => logHas(id, 3), 60_000);
       expect(log.at(-1)).toMatchObject({ eventId: eventId(52), actor: "user-2" });
-      expect(await useCases().verifyChain(id)).toEqual({ valid: true, entries: 3, brokenAtSeq: null });
+      expect(await useCases().verifyChain(id)).toMatchObject({ valid: true, entries: 3, brokenAtSeq: null });
     });
   }, 240_000);
 });

@@ -107,15 +107,18 @@ The API's `occurredAt` already is the UTC time with milliseconds. Python writes 
 JavaScript (`1e+21`, for one), but events carry ids, texts and small whole numbers, where both agree.
 
 **Verifying.** `GET /v1/audit/verify` recomputes the caller's tenant's chain on the server and answers e.g.
-`{"valid": true, "entries": 1042, "brokenAtSeq": null}`. For a broken chain `valid` is false and `brokenAtSeq` the first
-wrong entry: the changed entry itself, or after a removed one the entry behind the gap. To verify without trusting the
-server, page through `GET /v1/audit` and check from the oldest entry up that `seq` grows by 1 from 1, that each
-`prevHash` is the previous entry's `hash` (the first one 64 zeros), and that `entry_hash(entry) == hash`.
+`{"valid": true, "entries": 1042, "brokenAtSeq": null, "next": null}`. For a broken chain `valid` is false and
+`brokenAtSeq` the first wrong entry: the changed entry itself, or after a removed one the entry behind the gap. A log of
+more than 100 000 entries is checked in pieces: `next` is then `{"after": 100000, "hash": "..."}`, the parameters of the
+request for the next piece, and the log holds when every piece does, up to the one with `"next": null`. To verify without
+trusting the server, page through `GET /v1/audit` and check from the oldest entry up that `seq` grows by 1 from 1, that
+each `prevHash` is the previous entry's `hash` (the first one 64 zeros), and that `entry_hash(entry) == hash`.
 
 **What it cannot prove.** Entries cut off at the end leave a valid chain, and so does a change followed by new hashes
 for everything after it. Now and then, keep the newest entry's `hash` and `seq` somewhere else (a ticket, a signed
-message): a log that no longer has that hash at that `seq` was changed. The recording time is left out of the hash so
-that clock skew can be corrected without breaking the chain; it proves nothing about when an event occurred.
+message): a log that no longer has that hash at that `seq` was changed, which `verify` with the two as `hash` and `after`
+tells. The recording time is left out of the hash so that clock skew can be corrected without breaking the chain; it
+proves nothing about when an event occurred.
 
 ## The API
 

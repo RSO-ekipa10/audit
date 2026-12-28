@@ -134,7 +134,7 @@ describe("recording an event", () => {
     const log = await logOf(id);
     expect(log.map((entry) => entry.seq)).toEqual(Array.from({ length: 31 }, (_, n) => n + 1));
     expect(verifyChain(log)).toEqual(INTACT(31));
-    expect(await verifyAuditChain(over(store), id, 7)).toEqual(INTACT(31));
+    expect(await verifyAuditChain(over(store), id, { pageSize: 7 })).toMatchObject(INTACT(31));
   });
 });
 
@@ -232,15 +232,25 @@ describe("PostgreSQL and the in-memory store", () => {
   });
 
   it("verify alike", async () => {
-    expect(await api().verifyChain(P)).toEqual(INTACT(7));
-    expect(await api(memory).verifyChain(P)).toEqual(INTACT(7));
+    expect(await api().verifyChain(P)).toMatchObject(INTACT(7));
+    expect(await api(memory).verifyChain(P)).toMatchObject(INTACT(7));
+  });
+
+  it("verify a log piece by piece alike, and notice an end that was cut off", async () => {
+    for (const deps of [over(store), over(memory)]) {
+      const first = await verifyAuditChain(deps, P, { maxEntries: 3, pageSize: 2 });
+      expect(first).toMatchObject({ valid: true, entries: 3, brokenAtSeq: null, next: { seq: 3 } });
+      expect(await verifyAuditChain(deps, P, { after: first.next })).toEqual({ ...INTACT(4), next: null });
+      const beyond = { seq: 8, hash: first.next?.hash ?? "" };
+      expect(await verifyAuditChain(deps, P, { after: beyond })).toEqual({ valid: false, entries: 0, brokenAtSeq: 8, next: null });
+    }
   });
 
   it("keep tenants apart: the same filter over another tenant finds only that tenant's entries", async () => {
     for (const useCases of [api(), api(memory)]) {
       expect((await useCases.listEntries(Q, { correlationId: "c-1" })).items.map((entry) => entry.eventId)).toEqual([eventId(321)]);
       expect((await useCases.listEntries(P, { correlationId: "c-1" })).items.map((entry) => entry.eventId)).toEqual([eventId(301)]);
-      expect(await useCases.verifyChain(Q)).toEqual(INTACT(2));
+      expect(await useCases.verifyChain(Q)).toMatchObject(INTACT(2));
     }
   });
 });
@@ -251,7 +261,7 @@ describe("verifying a log the database owner changed", () => {
     const record = consumer("audit-tamper");
     await record(created(id, 400));
     for (let n = 1; n <= 8; n += 1) await record(eventOf(id, 400 + n, { data: { marketId: `m-${n}`, n } }));
-    expect(await api().verifyChain(id)).toEqual(INTACT(9));
+    expect(await api().verifyChain(id)).toMatchObject(INTACT(9));
 
     // The service's own statements cannot do this: the trigger has to be switched off first, which only the owner may.
     const table = `"${tenantSchemaName(id)}".audit_entries`;
@@ -259,10 +269,10 @@ describe("verifying a log the database owner changed", () => {
     await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER audit_entries_append_only`);
     try {
       await pool.query(`UPDATE ${table} SET payload = '{"marketId": "m-4", "n": 40}'::jsonb WHERE seq = 5`);
-      expect(await verifyAuditChain(over(store), id, 4)).toEqual({ valid: false, entries: 9, brokenAtSeq: 5 });
+      expect(await verifyAuditChain(over(store), id, { pageSize: 4 })).toMatchObject({ valid: false, entries: 9, brokenAtSeq: 5 });
       await pool.query(`DELETE FROM ${table} WHERE seq = 7`);
-      expect(await verifyAuditChain(over(store), id, 4)).toEqual({ valid: false, entries: 8, brokenAtSeq: 5 });
-      expect(await api().verifyChain(id)).toEqual({ valid: false, entries: 8, brokenAtSeq: 5 });
+      expect(await verifyAuditChain(over(store), id, { pageSize: 4 })).toMatchObject({ valid: false, entries: 8, brokenAtSeq: 5 });
+      expect(await api().verifyChain(id)).toEqual({ valid: false, entries: 8, brokenAtSeq: 5, next: null });
     } finally {
       await pool.query(`ALTER TABLE ${table} ENABLE TRIGGER audit_entries_append_only`);
     }

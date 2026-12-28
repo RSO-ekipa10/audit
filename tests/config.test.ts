@@ -41,6 +41,7 @@ describe("loadConfig", () => {
       databaseStatementTimeoutMs: 5000,
       load: { maxInFlight: 100, maxInFlightPerTenant: 50, maxEventLoopDelayMs: 500 },
       natsUrl: production.NATS_URL,
+      verifyMaxEntries: 100_000,
       streamMaxAgeDays: 30,
       auth: {
         jwksUrl: production.AUTH_JWKS_URL,
@@ -96,6 +97,8 @@ describe("loadConfig", () => {
     expect(problemsOf({ ...production, PORT: "abc" })).toHaveLength(1);
     expect(loadConfig({ ...production, STREAM_MAX_AGE_DAYS: "45" }).streamMaxAgeDays).toBe(45);
     expect(problemsOf({ ...production, STREAM_MAX_AGE_DAYS: "366" })).toEqual(["STREAM_MAX_AGE_DAYS must be an integer from 1 to 365"]);
+    expect(loadConfig({ ...production, VERIFY_MAX_ENTRIES: "5000" }).verifyMaxEntries).toBe(5000);
+    expect(problemsOf({ ...production, VERIFY_MAX_ENTRIES: "0" })).toEqual(["VERIFY_MAX_ENTRIES must be an integer from 500 to 1000000"]);
   });
 
   it("takes the limits of a statement and of the requests in progress, none of which may be 0: that would refuse everything", () => {
