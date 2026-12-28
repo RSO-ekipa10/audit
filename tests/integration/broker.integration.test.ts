@@ -1,3 +1,5 @@
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { setTimeout as pause } from "node:timers/promises";
 import { jetstream, jetstreamManager } from "@nats-io/jetstream";
 import type { JetStreamManager } from "@nats-io/jetstream";
@@ -446,4 +448,57 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
       expect(await useCases().verifyChain(id)).toMatchObject({ valid: true, entries: 3, brokenAtSeq: null });
     });
   }, 240_000);
+
+  it("go on recording, over the connection they have, once the broker is back with an empty disk and the streams are made again", async () => {
+    const id = tenant(14);
+    const port = await freePort();
+    const address = `nats://127.0.0.1:${port}`;
+    /** On a port of the host that stays the same, as the address of a Service does. */
+    const startBroker = () =>
+      new GenericContainer(NATS_IMAGE).withCommand(["--jetstream"]).withExposedPorts({ container: 4222, host: port }).withWaitStrategy(Wait.forLogMessage(/Server is ready/)).start();
+    /** The owner of the stream makes it and publishes one event. */
+    const publishThere = async (n: number, name: string, data: Record<string, unknown>) => {
+      const nc = await connect({ servers: address });
+      const { stream, subjects } = streamOf("tenants");
+      const { streams } = await jetstreamManager(nc);
+      await streams.info(stream).catch(() => streams.add({ name: stream, subjects: [subjects] }));
+      const event = { specversion: "1.0", id: eventId(n), type: `si.chance.tenants.${name}.v1`, source: "/chance/tenants", time: new Date().toISOString(), tenantid: id, data };
+      await jetstream(nc).publish(`chance.tenants.${name}.${id}`, JSON.stringify(event));
+      await nc.close();
+    };
+
+    let own = await startBroker();
+    const [handler] = streamHandlers(deps).filter(({ stream }) => stream.stream === "TENANTS");
+    if (handler === undefined) throw new Error("nobody reads TENANTS");
+    const spec = { stream: "TENANTS", durable: handler.stream.consumer, filterSubject: handler.stream.subjects, handler: handler.handler };
+    const consumers = new NatsEventConsumer(address, logger, [spec], { retryMs: 200, maxRetryMs: 500 });
+    try {
+      await publishThere(600, "TenantCreated", { tenantId: id, name: "Acme" });
+      consumers.start();
+      await logHas(id, 1);
+
+      await own.stop();
+      own = await startBroker();
+      // Before the consumers can notice: the stream is there again, and only their position is gone.
+      await publishThere(601, "MemberJoined", { tenantId: id, userId: "user-1" });
+
+      const log = await vi.waitFor(async () => {
+        const entries = await logOf(id);
+        expect(entries).toHaveLength(2);
+        return entries;
+      }, { timeout: 90_000, interval: 200 });
+      expect(log.at(-1)).toMatchObject({ seq: 2, eventId: eventId(601) });
+    } finally {
+      await consumers.stop();
+      await own.stop();
+    }
+  }, 240_000);
 });
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
