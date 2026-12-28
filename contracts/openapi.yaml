@@ -511,8 +511,9 @@ components:
     AuditEntry:
       type: object
       description: |
-        One business event as audit recorded it, written once and never changed. It holds ids, no names of people and
-        no e-mail addresses: the events carry none.
+        One business event as audit recorded it, written once and never changed. Users are in it as ids, without a name
+        or an e-mail address. The `payload` may hold a text that somebody wrote: the question of a market, the name of an
+        organization or the reason of a suspension.
       required: [seq, eventId, eventType, source, subject, actor, occurredAt, recordedAt, correlationId, causationId, payload, prevHash, hash]
       properties:
         seq:
