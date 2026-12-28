@@ -96,7 +96,8 @@ only, the broker, and its own database.
   so the events published meanwhile are recorded once it is back. A Pod that stops finishes the event in hand and gives
   the others it had fetched back, for the next Pod; a broker that hangs cannot hold it up.
 - **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s
-  for as long as it takes. No event is given up, and nobody waits for one: the publishers never call audit.
+  for as long as its stream keeps it (30 days). Nobody waits for one: the publishers never call audit. An event that still
+  fails after an hour calls a person, and again every hour, since it would be lost in the end.
 - **Database.** A request fails with `503 database_unavailable` and `Retry-After: 5` when there is no connection within
   3 s (the database is down, starting or its pool is full) or a statement takes longer than
   `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement; when it says nothing at all (it hangs, or the network
@@ -114,7 +115,8 @@ only, the broker, and its own database.
   answered `429 tenant_busy`, so a busy organization slows down alone.
   The limit of verifications (see [API](#api)) keeps the most expensive request from using up the rest.
 - **What a person has to look at.** `needsPerson: true` stands in the error line of a message that was dropped, since it is
-  no event, and of an organization whose schema is gone. Such a line may come only once, so one is enough for an alert.
+  no event, of an organization whose schema is gone, and of an event that has failed for an hour. Such a line may come only
+  once, so one is enough for an alert.
 
 ## Layout
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RETRY_MAX_MS, handleDelivery, retryDelayMs } from "../../src/adapters/events/delivery.js";
+import { PERSON_EVERY, RETRY_MAX_MS, handleDelivery, retryDelayMs } from "../../src/adapters/events/delivery.js";
 import type { Delivery } from "../../src/adapters/events/delivery.js";
 import type { ReceivedEvent } from "../../src/domain/envelope.js";
 import { TenantNotReady } from "../../src/usecases/errors.js";
@@ -70,6 +70,22 @@ describe("handling a delivery", () => {
     await expect(handleDelivery(msg, () => Promise.reject(new TenantNotReady(TENANT_A)), logger)).resolves.toBe("retry");
     expect(msg.delay).toBe(2000);
     expect(logger.lines.map((line) => [line.level, line.fields])).toEqual([["info", expect.objectContaining({ tenantId: TENANT_A })]]);
+  });
+
+  it("calls a person about once an hour for an event that keeps failing, whatever the reason", async () => {
+    for (const error of [new Error("database down"), new TenantNotReady(TENANT_A)]) {
+      const logger = new RecordingLogger();
+      for (const count of [PERSON_EVERY - 1, PERSON_EVERY, PERSON_EVERY + 1, 2 * PERSON_EVERY]) {
+        const msg = message(eventText(), count);
+        await expect(handleDelivery(msg, () => Promise.reject(error), logger)).resolves.toBe("retry");
+        expect(msg.done).toEqual(["nak"]);
+      }
+      const calls = logger.lines.filter((line) => line.level === "error");
+      expect(calls.map((line) => line.fields)).toEqual(
+        [PERSON_EVERY, 2 * PERSON_EVERY].map((deliveryCount) => expect.objectContaining({ needsPerson: true, eventId: eventId(1), tenantId: TENANT_A, deliveryCount }) as object),
+      );
+    }
+    expect(PERSON_EVERY * RETRY_MAX_MS).toBe(3_600_000);
   });
 
   it.each([

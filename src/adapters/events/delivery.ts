@@ -30,6 +30,9 @@ export const RETRY_MAX_MS = 30_000;
 /** The wait before the next delivery after the n-th failed one: 1 s, 2 s, 4 s ... at most 30 s. */
 export const retryDelayMs = (deliveryCount: number): number => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(Math.max(deliveryCount - 1, 0), 10));
 
+/** Every so many deliveries, about once an hour at the longest wait, a person is called: the broker keeps no event for ever. */
+export const PERSON_EVERY = 120;
+
 /** What the trace says of a message that was dropped. */
 class NotAnEvent extends Error {
   readonly code = "not_an_event";
@@ -63,9 +66,12 @@ async function settle(delivery: Delivery, handler: ConsumedEventHandler, logger:
   } catch (error) {
     handling.failed(error);
     // Never given up: the event records something that happened. A tenant whose TenantCreated is still to come and a
-    // database outage both pass, and the messages behind it go on meanwhile.
+    // database outage both pass, and the messages behind it go on meanwhile. What does not pass would be lost without a
+    // word when the event gets too old for its stream.
     const fields = { eventId: event.id, subject: delivery.subject, deliveryCount: delivery.deliveryCount };
-    if (error instanceof TenantNotReady) logger.info({ ...fields, tenantId: error.tenantId }, "The tenant of a consumed event has no log yet; it comes again");
+    if (delivery.deliveryCount > 0 && delivery.deliveryCount % PERSON_EVERY === 0) {
+      logger.error({ needsPerson: true, ...fields, tenantId: event.tenantId, err: error }, "An event cannot be recorded for hours; it is lost once its stream no longer keeps it");
+    } else if (error instanceof TenantNotReady) logger.info({ ...fields, tenantId: error.tenantId }, "The tenant of a consumed event has no log yet; it comes again");
     else logger.warn({ ...fields, err: error }, "Recording a consumed event failed; it comes again");
     delivery.nak(retryDelayMs(delivery.deliveryCount));
     return "retry";
