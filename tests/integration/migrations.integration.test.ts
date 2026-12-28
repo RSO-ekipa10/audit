@@ -188,7 +188,7 @@ describe("the migrations", () => {
 
           expect(report.tenants).toEqual({ [tenantSchemaName(T3)]: ["900_probe.sql"] });
           expect((await db.query("SELECT 1 FROM information_schema.tables WHERE table_schema = ANY($1)", [[T1, T2].map(tenantSchemaName)])).rowCount).toBe(0);
-          expect(lines.lines.filter(({ level }) => level === "error").map(({ fields }) => fields)).toEqual([T1, T2].map((id) => ({ schema: tenantSchemaName(id) })));
+          expect(lines.lines.filter(({ level }) => level === "error").map(({ fields }) => fields)).toEqual([T1, T2].map((id) => ({ needsPerson: true, schema: tenantSchemaName(id) })));
         }),
       ));
 

@@ -3,12 +3,12 @@ import type { AuditEntry } from "../../src/domain/audit-entry.js";
 import { MAX_CONCURRENT_VERIFIES, VERIFY_BUSY_RETRY_SECONDS, createUseCases } from "../../src/usecases/application.js";
 import { TenantNotReady, Unavailable } from "../../src/usecases/errors.js";
 import type { Store, UseCaseDeps } from "../../src/usecases/ports.js";
-import { VERIFY_PAGE_SIZE, verifyAuditChain } from "../../src/usecases/verify-chain.js";
+import { VERIFY_MAX_ENTRIES, VERIFY_PAGE_SIZE, verifyAuditChain } from "../../src/usecases/verify-chain.js";
 import { EVENT_TIME, TENANT_A, TENANT_B, cloudEvent, createCore, eventId, tenantCreated } from "../support/harness.js";
 
 const TENANT_C = "018f3c1e-7a00-7000-8000-0000000000cc";
-const INTACT = (entries: number) => ({ valid: true, entries, brokenAtSeq: null });
-const BROKEN_AT = (seq: number, entries: number) => ({ valid: false, entries, brokenAtSeq: seq });
+const INTACT = (entries: number) => ({ valid: true, entries, brokenAtSeq: null, next: null });
+const BROKEN_AT = (seq: number, entries: number) => ({ valid: false, entries, brokenAtSeq: seq, next: null });
 
 /** A tenant's log of `count` entries as the consumer wrote it, oldest first, and the core that holds it. */
 async function recorded(count: number) {
@@ -76,21 +76,21 @@ describe("reading the log in pages", () => {
   it("starts at seq 1, continues after the last seq of each page and stops at a short page", async () => {
     const { core, log } = await recorded(10);
     const { store, seen } = serving(log);
-    expect(await verifyAuditChain(over(core.deps, store), TENANT_A, 4)).toEqual(INTACT(10));
+    expect(await verifyAuditChain(over(core.deps, store), TENANT_A, { pageSize: 4 })).toEqual(INTACT(10));
     expect(seen.pages).toEqual([[0, 4], [4, 4], [8, 4]]);
   });
 
   it("needs one more, empty read when the log ends exactly on a page boundary", async () => {
     const { core, log } = await recorded(8);
     const { store, seen } = serving(log);
-    expect(await verifyAuditChain(over(core.deps, store), TENANT_A, 4)).toEqual(INTACT(8));
+    expect(await verifyAuditChain(over(core.deps, store), TENANT_A, { pageSize: 4 })).toEqual(INTACT(8));
     expect(seen.pages).toEqual([[0, 4], [4, 4], [8, 4]]);
   });
 
   it("reads each page in a transaction of its own and holds one at a time", async () => {
     const { core, log } = await recorded(12);
     const { store, seen } = serving(log);
-    await verifyAuditChain(over(core.deps, store), TENANT_A, 5);
+    await verifyAuditChain(over(core.deps, store), TENANT_A, { pageSize: 5 });
     expect(seen).toMatchObject({ transactions: 3, mostOpen: 1 });
   });
 
@@ -105,13 +105,84 @@ describe("reading the log in pages", () => {
   it.each([0, -1, 2.5, Number.NaN])("refuses a page size of %s instead of calling an unread log valid", async (pageSize) => {
     const { core, log } = await recorded(2);
     const { store, seen } = serving(log);
-    await expect(verifyAuditChain(over(core.deps, store), TENANT_A, pageSize)).rejects.toBeInstanceOf(RangeError);
+    await expect(verifyAuditChain(over(core.deps, store), TENANT_A, { pageSize })).rejects.toBeInstanceOf(RangeError);
     expect(seen.transactions).toBe(0);
   });
 });
 
+describe("verifying a log piece by piece", () => {
+  const headOf = (log: readonly AuditEntry[], seq: number) => ({ seq, hash: log[seq - 1]?.hash ?? "" });
+
+  it("stops after so many entries and says where the next piece begins, until the log ends", async () => {
+    const { core, log } = await recorded(10);
+    const { store, seen } = serving(log);
+    const piece = (after?: { seq: number; hash: string }) => verifyAuditChain(over(core.deps, store), TENANT_A, { after, maxEntries: 4, pageSize: 3 });
+
+    const first = await piece();
+    expect(first).toEqual({ valid: true, entries: 4, brokenAtSeq: null, next: headOf(log, 4) });
+    // Three, one, and one more to see whether the log goes on.
+    expect(seen.pages).toEqual([[0, 3], [3, 1], [4, 1]]);
+    const second = await piece(headOf(log, 4));
+    expect(second).toEqual({ valid: true, entries: 4, brokenAtSeq: null, next: headOf(log, 8) });
+    expect(await piece(headOf(log, 8))).toEqual(INTACT(2));
+    expect(await piece(headOf(log, 10))).toEqual(INTACT(0));
+  });
+
+  it("has nothing to go on to when the log ends with the piece", async () => {
+    const { core, log } = await recorded(8);
+    expect(await verifyAuditChain(over(core.deps, serving(log).store), TENANT_A, { maxEntries: 8, pageSize: 4 })).toEqual(INTACT(8));
+  });
+
+  it("names a wrong entry by its number in the log, also the first one of a piece, and says where to go on all the same", async () => {
+    const { core, log } = await recorded(9);
+    const removed = log.filter((entry) => entry.seq !== 5);
+    const verify = (after?: { seq: number; hash: string }) => verifyAuditChain(over(core.deps, serving(removed).store), TENANT_A, { after, maxEntries: 4 });
+
+    expect(await verify()).toMatchObject({ valid: true, entries: 4, next: { seq: 4 } });
+    expect(await verify(headOf(log, 4))).toEqual(BROKEN_AT(6, 4));
+    expect(await verifyAuditChain(over(core.deps, serving(removed).store), TENANT_A, { maxEntries: 6 })).toEqual({ ...BROKEN_AT(6, 6), next: headOf(log, 7) });
+  });
+
+  it("names the entry it should start after when that one is gone or has another hash by now", async () => {
+    const { core, log } = await recorded(6);
+    const verify = (entries: readonly AuditEntry[], after: { seq: number; hash: string }) => verifyAuditChain(over(core.deps, serving(entries).store), TENANT_A, { after });
+
+    // Cut off at the end since the piece before.
+    expect(await verify(log.slice(0, 3), headOf(log, 5))).toEqual(BROKEN_AT(5, 0));
+    expect(await verify(log.filter(({ seq }) => seq !== 4), headOf(log, 4))).toEqual(BROKEN_AT(4, 0));
+    expect(await verify(log, { seq: 4, hash: "f".repeat(64) })).toEqual(BROKEN_AT(4, 0));
+  });
+
+  it("ends early once nobody waits for the answer", async () => {
+    const { core, log } = await recorded(10);
+    const { store, seen } = serving(log);
+    const caller = new AbortController();
+    const hangingUp: Store = {
+      ...store,
+      tenantTransaction: async (tenantId, work, options) => {
+        const page = await store.tenantTransaction(tenantId, work, options);
+        if (seen.pages.length === 2) caller.abort();
+        return page;
+      },
+    };
+
+    await verifyAuditChain(over(core.deps, hangingUp), TENANT_A, { pageSize: 2, signal: caller.signal });
+
+    expect(seen.pages).toEqual([[0, 2], [2, 2]]);
+  });
+
+  it("takes 100 000 entries at a time unless told otherwise, and never none", async () => {
+    expect(VERIFY_MAX_ENTRIES).toBe(100_000);
+    const { core, log } = await recorded(5);
+    const useCases = createUseCases(over(core.deps, serving(log).store), { verifyMaxEntries: 3 });
+    expect(await useCases.verifyChain(TENANT_A)).toMatchObject({ entries: 3, next: headOf(log, 3) });
+    expect(await useCases.verifyChain(TENANT_A, { after: headOf(log, 3) })).toEqual(INTACT(2));
+    await expect(verifyAuditChain(core.deps, TENANT_A, { maxEntries: 0 })).rejects.toBeInstanceOf(RangeError);
+  });
+});
+
 describe("verifying a log that was changed", () => {
-  const verify = async (core: ReturnType<typeof createCore>, log: readonly AuditEntry[]) => verifyAuditChain(over(core.deps, serving(log).store), TENANT_A, 3);
+  const verify = async (core: ReturnType<typeof createCore>, log: readonly AuditEntry[]) => verifyAuditChain(over(core.deps, serving(log).store), TENANT_A, { pageSize: 3 });
   const changed = (log: readonly AuditEntry[], seq: number, change: Partial<AuditEntry>): AuditEntry[] => log.map((entry) => (entry.seq === seq ? { ...entry, ...change } : entry));
 
   it.each<[string, number, Partial<AuditEntry>]>([

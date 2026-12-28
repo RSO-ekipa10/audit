@@ -252,7 +252,16 @@
           "$ref": "#/definitions/probe"
         },
         "readiness": {
-          "$ref": "#/definitions/probe"
+          "allOf": [
+            {
+              "$ref": "#/definitions/probe"
+            },
+            {
+              "required": [
+                "timeoutSeconds"
+              ]
+            }
+          ]
         },
         "liveness": {
           "$ref": "#/definitions/probe"
@@ -263,7 +272,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "enabled"
+        "enabled",
+        "egress"
       ],
       "properties": {
         "enabled": {
@@ -290,6 +300,33 @@
           ],
           "properties": {
             "namespace": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+            }
+          }
+        },
+        "egress": {
+          "type": "object",
+          "description": "Where the service may go, besides the cluster's DNS.",
+          "additionalProperties": false,
+          "required": [
+            "apps",
+            "tracesNamespace"
+          ],
+          "properties": {
+            "apps": {
+              "type": "object",
+              "description": "The label app.kubernetes.io/name of the Pods, and their port.",
+              "propertyNames": {
+                "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "tracesNamespace": {
               "type": "string",
               "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
             }
@@ -332,6 +369,11 @@
         "failureThreshold": {
           "type": "integer",
           "minimum": 1
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
         }
       }
     }

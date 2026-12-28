@@ -58,7 +58,7 @@ export function findBreak(entry: ChainedEntry, previous: ChainHead | null): Chai
 
 export interface VerifyResult {
   valid: boolean;
-  /** Entries checked: the whole log, also past a break. */
+  /** Entries checked, also those past a break. */
   entries: number;
   /** seq of the first broken entry; after a removed entry, the one that follows the gap. */
   brokenAtSeq: number | null;
@@ -67,11 +67,18 @@ export interface VerifyResult {
 /**
  * Checks a log in seq order one entry at a time, so a caller can stream pages from the database instead of holding the
  * whole log. Past the first break it keeps going (each entry against the one stored before it) so the count is complete.
+ * It starts at seq 1 or behind the entry it is given.
  */
 export class ChainVerifier {
-  private previous: ChainHead | null = null;
   private checked = 0;
   private firstBreak: number | null = null;
+
+  constructor(private previous: ChainHead | null = null) {}
+
+  /** The entry checked last, or the one it started behind; null at the start of the log. */
+  get last(): ChainHead | null {
+    return this.previous;
+  }
 
   push(entry: ChainedEntry): void {
     this.checked += 1;

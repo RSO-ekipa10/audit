@@ -157,11 +157,35 @@ paths:
         Tenant admin only. Reads the tenant's entries in `seq` order and checks three things: the numbers run 1, 2, 3
         without a gap; each entry names the previous entry's hash (the first one the genesis hash, 64 zeros); each
         stored hash is the hash of its entry's fields. The answer says whether the chain holds (`valid`), how many
-        entries were read (`entries`, all of them, those after the first wrong one too) and the `seq` of the first
-        wrong entry (`brokenAtSeq`; after a removed entry, the one that follows the gap), or null. Entries cut off at
-        the end leave no trace here: keep the newest entry's `hash` somewhere else to notice that. One check of a
-        tenant runs at a time, and the service runs only a few at once; a check over either limit is answered `503`
-        `verify_busy`.
+        entries were read (`entries`, those after the first wrong one too) and the `seq` of the first
+        wrong entry (`brokenAtSeq`; after a removed entry, the one that follows the gap), or null.
+
+        One request checks at most 100 000 entries (`VERIFY_MAX_ENTRIES`), beginning with entry 1. When the log goes on
+        behind them, `next` says from where: ask again with its `after` and `hash` as parameters, until `next` is null.
+        The whole log holds when every piece does. `next` is there behind a broken piece too, for whoever wants to read
+        on. The entry that a piece starts after has to be in the log with the hash given for it; if it was changed or
+        cut off since, it is itself the first wrong one.
+
+        Entries cut off at the end leave no trace here: keep the newest entry's `seq` and `hash` somewhere else, and
+        check from there to notice that. A check ends when its caller hangs up. One check of a tenant runs at a time,
+        and the service runs only a few at once; a check over either limit is answered `503` `verify_busy`.
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Check from the entry after this `seq`; only together with `hash`. Without them the check begins with entry 1
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9007199254740991
+        - name: hash
+          in: query
+          required: false
+          description: The `hash` of the entry `after`, as the piece before or the entry itself gave it
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
       responses:
         '200':
           description: The result, a broken chain included
@@ -175,11 +199,23 @@ paths:
                     valid: true
                     entries: 4
                     brokenAtSeq: null
+                    next: null
                 broken:
                   value:
                     valid: false
                     entries: 4
                     brokenAtSeq: 3
+                    next: null
+                piece:
+                  value:
+                    valid: true
+                    entries: 100000
+                    brokenAtSeq: null
+                    next:
+                      after: 100000
+                      hash: 270abaf01e693f59dc14209b6bd18e5c475920cdab355ac48c4a2833040a8346
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -539,16 +575,28 @@ components:
           description: The `cursor` of the next, older page; null on the last page
     VerifyResult:
       type: object
-      required: [valid, entries, brokenAtSeq]
+      required: [valid, entries, brokenAtSeq, next]
       properties:
         valid:
           type: boolean
-          description: True when no entry is wrong, a tenant without entries included
+          description: True when no entry of the piece is wrong, a tenant without entries included
         entries:
           type: integer
           minimum: 0
-          description: How many entries the check read
+          description: How many entries this check read
         brokenAtSeq:
           type: [integer, 'null']
           format: int64
-          description: The `seq` of the first wrong entry; null for an intact chain
+          description: The `seq` of the first wrong entry; null when none is wrong
+        next:
+          type: [object, 'null']
+          description: Where the next piece starts, as the parameters of its request; null once the log is read to its end
+          required: [after, hash]
+          properties:
+            after:
+              type: integer
+              format: int64
+              minimum: 1
+            hash:
+              type: string
+              pattern: '^[0-9a-f]{64}$'

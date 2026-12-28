@@ -121,10 +121,12 @@ async function withSearchPath(db: Db, schema: string, work: () => Promise<unknow
   if (rows[0] !== undefined) await db.query("SELECT set_config('search_path', $1, true)", [rows[0].path]);
 }
 
-/** The schema of every registered tenant, and whether it is there with the record of its migrations. */
-async function listTenantSchemas(db: Db): Promise<{ schema: string; there: boolean }[]> {
+/** The schema of every registered tenant, or only this one, and whether it is there with the record of its migrations. */
+async function listTenantSchemas(db: Db, only: string | null = null): Promise<{ schema: string; there: boolean }[]> {
   const { rows } = await db.query<{ schema: string; there: boolean }>(
-    "SELECT schema_name AS schema, to_regclass(quote_ident(schema_name) || '.schema_migrations') IS NOT NULL AS there FROM shared.tenant_registry ORDER BY schema_name",
+    `SELECT schema_name AS schema, to_regclass(quote_ident(schema_name) || '.schema_migrations') IS NOT NULL AS there
+       FROM shared.tenant_registry WHERE $1::text IS NULL OR schema_name = $1 ORDER BY schema_name`,
+    [only],
   );
   return rows;
 }
@@ -147,7 +149,7 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, directories: 
       for (const { schema, there } of await listTenantSchemas(client)) {
         if (signal?.aborted) break;
         if (!there) {
-          logger.error({ schema }, "The schema of a registered tenant is gone or incomplete; it has to be restored");
+          logger.error({ needsPerson: true, schema }, "The schema of a registered tenant is gone or incomplete; it has to be restored");
           continue;
         }
         try {
@@ -193,6 +195,9 @@ function withQueryTimeout(db: Db, limitMs: number): Db {
  * Gives the tenant a schema with every tenant file applied, and registers it; harmless to repeat. It runs inside the
  * caller's open transaction (the TenantCreated inbox records the event in the same one), so the lock ends with that
  * transaction and a rollback leaves no schema behind. The server's longer limit holds to the end of it as well.
+ *
+ * It fails for a registered tenant whose schema is gone, as the start leaves that one alone: TenantCreated can come again
+ * for as long as its stream keeps it, and a new, empty log would hide the loss of the old one.
  */
 export async function provisionTenantSchema(connection: Db, tenantId: string, now: Date, logger: Logger, directories: MigrationDirectories = MIGRATIONS_DIRS): Promise<string[]> {
   const schema = tenantSchemaName(tenantId);
@@ -200,6 +205,8 @@ export async function provisionTenantSchema(connection: Db, tenantId: string, no
   await connection.query(`SET LOCAL statement_timeout = ${PROVISION_STATEMENT_TIMEOUT_MS}`);
   const db = withQueryTimeout(connection, PROVISION_STATEMENT_TIMEOUT_MS + 1000);
   await db.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_LOCK_KEY]);
+  const [registered] = await listTenantSchemas(db, schema);
+  if (registered?.there === false) throw new Error(`The schema ${schema} of a registered tenant is gone or incomplete; it has to be restored`);
   const applied = await applyPending(db, { schema, tenant: true, ownTransactions: false, create: true }, files, logger);
   await db.query("INSERT INTO shared.tenant_registry (tenant_id, schema_name, created_at) VALUES ($1, $2, $3) ON CONFLICT (tenant_id) DO NOTHING", [
     tenantId.toLowerCase(),

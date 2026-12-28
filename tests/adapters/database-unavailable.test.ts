@@ -10,6 +10,7 @@ describe("databaseUnavailable", () => {
   it.each([
     ["a statement over its timeout", failing("canceling statement due to statement timeout", "57014")],
     ["a transaction that was idle too long", failing("terminating connection due to idle-in-transaction timeout", "25P03")],
+    ["a deadlock another transaction won", failing("deadlock detected", "40P01")],
     ["a server that says nothing at all", failing("Query read timeout")],
     ["a server that shuts down", failing("terminating connection due to administrator command", "57P01")],
     ["a server that starts", failing("the database system is starting up", "57P03")],

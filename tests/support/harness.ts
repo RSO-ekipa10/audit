@@ -5,6 +5,7 @@ import { parseReceivedEvent } from "../../src/domain/envelope.js";
 import type { ReceivedEvent } from "../../src/domain/envelope.js";
 import { createLogger } from "../../src/logger.js";
 import { createUseCases } from "../../src/usecases/application.js";
+import type { UseCaseOptions } from "../../src/usecases/application.js";
 import { NotFound, TenantNotReady, ValidationFailed } from "../../src/usecases/errors.js";
 import type { Clock, Logger, UseCaseDeps } from "../../src/usecases/ports.js";
 import { recordEventHandler } from "../../src/usecases/record-event.js";
@@ -79,7 +80,7 @@ export class RecordingLogger implements Logger {
 }
 
 /** The use cases over the in-memory store, a test clock and a recording logger, without a web application. */
-export function createCore() {
+export function createCore(options: UseCaseOptions = {}) {
   const store = new MemoryStore();
   const clock = new TestClock();
   const events = new RecordingLogger();
@@ -90,7 +91,7 @@ export function createCore() {
     clock,
     events,
     deps,
-    useCases: createUseCases(deps),
+    useCases: createUseCases(deps, options),
     /** What a broker message turns into: the consumer's handling of a whole CloudEvent (see cloudEvent). */
     record: (envelope: Record<string, unknown>): Promise<void> => handler(parseOrFail(envelope)),
   };
@@ -105,8 +106,8 @@ export const NEVER_BUSY = { maxEventLoopDelayMs: Number.POSITIVE_INFINITY };
  * It records metrics and traces only when given `metrics` and `tracing`, and takes `load` and `isUnavailable` as main
  * hands them over. It logs at `info` unless given a `logLevel`.
  */
-export async function createHarness(options: { probes?: boolean; pingFails?: boolean; refusedConsumers?: string[]; logLevel?: string } & Pick<WebDeps, "metrics" | "tracing" | "load" | "isUnavailable"> = {}) {
-  const { store, clock, events, deps, useCases, record } = createCore();
+export async function createHarness(options: { probes?: boolean; pingFails?: boolean; verifyMaxEntries?: number; refusedConsumers?: string[]; logLevel?: string } & Pick<WebDeps, "metrics" | "tracing" | "load" | "isUnavailable"> = {}) {
+  const { store, clock, events, deps, useCases, record } = createCore({ verifyMaxEntries: options.verifyMaxEntries });
   const keys = await createTestKeys();
   const logLines: string[] = [];
   // The key resolver can be made to fail like a JWKS download that does not work (see failKeys).

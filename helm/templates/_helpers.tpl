@@ -30,6 +30,12 @@ capabilities:
   drop: ["ALL"]
 {{- end -}}
 
+{{/* The port of a URL, the scheme's own when it names none. */}}
+{{- define "audit.portOf" -}}
+{{- $url := urlParse . -}}
+{{- regexFind "[0-9]+$" (regexFind ":[0-9]+$" $url.host) | default (ternary "443" "80" (eq $url.scheme "https")) -}}
+{{- end -}}
+
 {{/* What a version has to do, asked at the address in the shell variable api: it is ready, and its API refuses a request
 without a token. */}}
 {{- define "audit.smokeTest" -}}

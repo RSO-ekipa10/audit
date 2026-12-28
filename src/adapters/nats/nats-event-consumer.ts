@@ -137,6 +137,8 @@ export class NatsEventConsumer {
         // abort_on_missing_resource: when the stream or the consumer is deleted underneath (its owner made the stream
         // again, an operator, lost broker storage), the iteration throws instead of waiting forever for a consumer nobody
         // creates; the next round creates it again.
+        // Ten at a time: with fewer than three the client asks a consumer that is gone again and again without a pause, and
+        // never finds out. This way it does after 45 s at most.
         const messages = await (await jetstream(nc).consumers.get(spec.stream, spec.durable)).consume({ max_messages: 10, abort_on_missing_resource: true });
         this.reading.add(messages);
         // stop() went through the readers before this one was among them.

@@ -18,16 +18,19 @@ holds, why the log is append-only and how to check its hash chain without this s
 | Endpoint | Who | What |
 |---|---|---|
 | `GET /v1/audit` | tenant admin | The entries of the caller's tenant, newest first. Filters: `type` (the exact event type; repeat it or separate several with commas), `from` and `to` (ISO 8601 with a zone, on `occurredAt`), `correlationId`, `actor`, `subject`. Pages of `limit` entries (1 to 500, default 50), continued with `cursor` |
-| `GET /v1/audit/verify` | tenant admin | Recomputes the hash chain of the caller's tenant: `{valid, entries, brokenAtSeq}` |
+| `GET /v1/audit/verify` | tenant admin | Recomputes the hash chain of the caller's tenant: `{valid, entries, brokenAtSeq, next}`. A long log goes piece by piece: `next` has the `after` and `hash` to go on with, and is null at the end |
 | `GET /health/startup`, `/health/ready`, `/health/live` | anyone | Kubernetes probes; ready pings the service's own database, and is 503 while the broker refuses a consumer of a version that has not read yet |
 
 The tenant is the one in the verified token (claim `organization`); nothing in a request can name another. A missing or
 wrong token is 401, any role but `tenant-admin` 403. Errors are RFC 9457 problem details, and every answer carries
 `X-Correlation-Id`, the caller's or a new one. No route writes: `DELETE /v1/audit` is a 404.
 
-A verification reads the log one page per transaction. A process runs two of them at a time, at most one per tenant,
-so one tenant's admin cannot take every place; a check over either limit is answered `503 verify_busy` with
-`Retry-After: 5`.
+A log only grows, and the gateway waits 30 s for an answer, so one verification checks at most `VERIFY_MAX_ENTRIES`
+entries (100 000, some 5 s of processor time) and says where to go on. The next one starts behind an entry that has to be
+in the log with the hash the piece before gave, so the pieces together prove as much as one run would. A caller who hangs
+up ends the check. A verification reads the log one page per transaction. A process runs two of them at a time, at most
+one per tenant, so one tenant's admin cannot take every place; a check over either limit is answered `503 verify_busy`
+with `Retry-After: 5`.
 
 ## What an entry is
 
@@ -62,8 +65,9 @@ without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 
 
 During an update it may be the version before that opens the log, with the migrations it knows, so all schemas are looked
 through again 30 s, 2 min and 10 min after the start (`src/adapters/postgres/schema-recheck.ts`). A registered tenant whose
-schema is gone gets no new one: an empty log verifies as valid, and the loss would never show. An error in the service's
-log names the schema to restore, and the tenant's events wait on the broker.
+schema is gone gets no new one, not from its `TenantCreated` either should that come again: an empty log verifies as valid,
+and the loss would never show. An error in the service's log names the schema to restore, and the tenant's events wait on
+the broker.
 
 Two Pods may run. They share the four consumers: the broker hands each message to one of them, and to the other when the
 first is gone or silent for a minute. The inbox and the unique event id keep every event to one entry, also when both
@@ -109,6 +113,8 @@ only, the broker, and its own database.
   One organization gets at most `MAX_REQUESTS_IN_FLIGHT_PER_TENANT` of these places, by default half; its next request is
   answered `429 tenant_busy`, so a busy organization slows down alone.
   The limit of verifications (see [API](#api)) keeps the most expensive request from using up the rest.
+- **What a person has to look at.** `needsPerson: true` stands in the error line of a message that was dropped, since it is
+  no event, and of an organization whose schema is gone. Such a line may come only once, so one is enough for an alert.
 
 ## Layout
 
@@ -144,6 +150,7 @@ only, the broker, and its own database.
 | `MAX_REQUESTS_IN_FLIGHT_PER_TENANT` | How many of `MAX_REQUESTS_IN_FLIGHT` one organization may have in progress before it gets `429 tenant_busy`, default half (1 to `MAX_REQUESTS_IN_FLIGHT`) |
 | `MAX_REQUESTS_IN_FLIGHT`, `MAX_EVENT_LOOP_DELAY_MS` | When requests are refused with `503 overloaded`: this many in progress, default 100 (1 to 10000), or a mean event-loop delay of the last second above this, default 500 (20 to 10000) |
 | `NATS_URL` | NATS server with JetStream (required) |
+| `VERIFY_MAX_ENTRIES` | The most entries that one request to `/v1/audit/verify` checks, default 100000 (500 to 1000000); it has to be done well within the gateway's 30 s |
 | `STREAM_MAX_AGE_DAYS` | How long the streams keep a message, default 30 (1 to 365); the same in every service, since the inbox keeps the ids a day longer |
 | `AUTH_JWKS_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` | Where the token signing keys are, the issuer and the audience (`chance`); required; tokens are always verified |
 | `AUTH_ROLES_CLAIM`, `AUTH_TENANT_CLAIM` | Claim paths, default `realm_access.roles` (read for `platform-admin` only) and `organization` (exactly one organization; its group `/tenant-admin` or `/trader` in `organization.<alias>.groups` is the tenant role, token contract v2) |
@@ -203,7 +210,7 @@ all; they come from one module, [`src/adapters/metrics/metrics.ts`](src/adapters
   and of a verification that found no free slot. The duration runs from the arrival of the request to the end of its
   answer, the token check included, so a long verification shows there.
 - **`499`** is a request whose client hung up before its answer was complete, with the time until then. Many of them on
-  `/v1/audit/verify` mean that the log has grown too long to be checked in one request.
+  `/v1/audit/verify` mean that one piece of a log takes too long to check: `VERIFY_MAX_ENTRIES` is too high.
 - **The database pool** is read at every scrape, so the three series show it as it is at that moment. Waiting clients
   above 0 mean that requests and consumers queue for a connection: the pool is the bottleneck, too small or its
   connections held too long. Without a database (`APP_ENV=local` and no `DATABASE_URL`) the series are absent.
@@ -249,8 +256,8 @@ platform.
   or a user id. A failed span has the code or the class of the error (`error.type`), never its message.
 - **No span** for the probes, for `/metrics` and for the wait for the next event.
 - **In the chart** the address is the value `tracing.endpoint`, empty by default and rendered as
-  `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. The NetworkPolicy limits only who comes in, so sending needs no rule here;
-  the store may need one that lets this namespace in.
+  `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. With it, the NetworkPolicy opens the way to its port in the namespace
+  `networkPolicy.egress.tracesNamespace` (`monitoring`); the store may need a rule that lets this namespace in.
 
 ## Scaling on the backlog
 
@@ -386,3 +393,8 @@ share of the real requests for a minute. A judge beside the service repeats the 
 Only then does the Deployment get the version; when the canary fails, it stays as it was. A Pod whose smoke test fails from
 the start gets no request at all, since the Service sends them only to Pods whose containers are all ready. With `keda.enabled` there is no canary: a third Pod would
 need more connections than the database allows the role.
+
+In `prod` a NetworkPolicy closes the Pods in both directions. In come the gateway, Prometheus and the smoke test; out go
+calls to PostgreSQL, NATS and `identity`, traces, and questions to the cluster's DNS. The log holds what happened in every
+organization, so a Pod that somebody took over must have nowhere to send it: the internet is shut, and so is the metadata
+address of the node. Whatever audit is to call from now on needs its line in `networkPolicy.egress.apps`.

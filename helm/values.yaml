@@ -74,6 +74,8 @@ env:
   # Max age of the streams audit reads, which their publishers set to the same value; the ids of handled events are kept a
   # day longer. Never lower than the publishers'.
   STREAM_MAX_AGE_DAYS: "30"
+  # The most entries of a log that one verification checks: some 5 s of processor time, and the gateway gives up after 30 s.
+  VERIFY_MAX_ENTRIES: "100000"
   AUTH_JWKS_URL: http://identity:8080/realms/chance/protocol/openid-connect/certs
   AUTH_ISSUER: http://localhost:8081/realms/chance
   AUTH_AUDIENCE: chance
@@ -105,6 +107,8 @@ resources:
   limits:
     memory: 256Mi
 
+# The kubelet gives an answer one second unless told otherwise. Readiness asks the database, for whose connection the
+# service waits up to 3 s: a database that is only slow must not take the Pod out of the Service.
 probes:
   startup:
     path: /health/startup
@@ -113,14 +117,15 @@ probes:
   readiness:
     path: /health/ready
     periodSeconds: 10
+    timeoutSeconds: 4
     failureThreshold: 3
   liveness:
     path: /health/live
     periodSeconds: 10
     failureThreshold: 3
 
-# Admits only the API gateway to the HTTP port and Prometheus' namespace to the metrics port; needs a network policy
-# engine in the cluster.
+# Admits only the API gateway to the HTTP port and Prometheus' namespace to the metrics port, and lets audit out only to
+# what it calls. Needs a network policy engine in the cluster.
 networkPolicy:
   enabled: false
   gatewayNamespaceLabels:
@@ -130,6 +135,15 @@ networkPolicy:
   # Selected by its kubernetes.io/metadata.name label, which every namespace carries.
   metrics:
     namespace: monitoring
+  egress:
+    # Pods of the release's namespace by their label app.kubernetes.io/name, each with the port of the container. A new
+    # address among the settings above needs its line here.
+    apps:
+      postgres: 5432
+      nats: 4222
+      identity: 8080
+    # Where the store of the traces runs; open only with tracing.endpoint, on the port named there.
+    tracesNamespace: monitoring
 
 # Smoke test of every deploy, through the Service: the service is ready, and its API refuses a request without a token.
 smokeTest:

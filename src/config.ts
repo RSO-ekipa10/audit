@@ -3,6 +3,7 @@
 // never printed (they may hold passwords).
 
 import { SecretFilesError, withSecretFiles } from "./secret-files.js";
+import { VERIFY_MAX_ENTRIES } from "./usecases/verify-chain.js";
 
 /** The file in RUNTIME_CONFIG_DIR with the runtime key LOG_LEVEL (ADR-037). */
 export const RUNTIME_CONFIG_FILE_NAME = "runtime.json";
@@ -44,6 +45,8 @@ export interface Config {
   load: { maxInFlight: number; maxInFlightPerTenant: number; maxEventLoopDelayMs: number };
   /** Null only in local mode: the service then consumes no events. */
   natsUrl: string | null;
+  /** The most entries of a log that one request checks; the caller asks for the next piece with another one. */
+  verifyMaxEntries: number;
   /** How long the publishers' streams keep a message, the same setting in every service; the inbox outlasts it. */
   streamMaxAgeDays: number;
   auth: AuthConfig;
@@ -156,6 +159,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxEventLoopDelayMs: integer("MAX_EVENT_LOOP_DELAY_MS", 500, 20, 10_000),
     },
     natsUrl,
+    verifyMaxEntries: integer("VERIFY_MAX_ENTRIES", VERIFY_MAX_ENTRIES, 500, 1_000_000),
     streamMaxAgeDays: integer("STREAM_MAX_AGE_DAYS", 30, 1, 365),
     auth,
     // A local run gets no traffic routed to it, so it does not wait.

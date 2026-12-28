@@ -236,12 +236,24 @@ describe("the bodies of contracts/openapi.yaml and what the code sends", () => {
 
   it("take what a verification returns, intact or broken, and nothing less", () => {
     const verifyErrors = (body: unknown): string[] => responseErrors("/v1/audit/verify", "get", 200, body);
-    expect(verifyErrors(verifyChain([first, second]))).toEqual([]);
-    expect(verifyErrors(verifyChain([second]))).toEqual([]);
-    expect(verifyErrors(verifyChain([]))).toEqual([]);
-    expect(verifyErrors({ valid: true, entries: 0 })).not.toEqual([]);
-    expect(verifyErrors({ valid: true, entries: -1, brokenAtSeq: null })).not.toEqual([]);
+    const next = { after: 2, hash: second.hash };
+    expect(verifyErrors({ ...verifyChain([first, second]), next })).toEqual([]);
+    for (const entries of [[first, second], [second], []]) expect(verifyErrors({ ...verifyChain(entries), next: null })).toEqual([]);
+    expect(verifyErrors(verifyChain([]))).not.toEqual([]);
+    expect(verifyErrors({ ...verifyChain([]), next: { after: 2 } })).not.toEqual([]);
+    expect(verifyErrors({ valid: true, entries: 0, next: null })).not.toEqual([]);
+    expect(verifyErrors({ valid: true, entries: -1, brokenAtSeq: null, next: null })).not.toEqual([]);
     expect(Object.keys(schemas.verify.response[200].properties).sort()).toEqual(Object.keys(openapi["components"].schemas.VerifyResult.properties).sort());
+  });
+
+  it("have in `next` of a verification what its next request takes, under the same names and limits", () => {
+    const parameters = openapi["paths"]["/v1/audit/verify"].get.parameters as { name: string; schema: Record<string, unknown> }[];
+    const taken: Record<string, Record<string, unknown>> = schemas.verify.querystring.properties;
+    expect(parameters.map(({ name }) => name)).toEqual(["after", "hash"]);
+    expect(Object.keys(openapi["components"].schemas.VerifyResult.properties.next.properties)).toEqual(Object.keys(taken));
+    for (const { name, schema } of parameters) {
+      for (const key of ["type", "minimum", "maximum", "pattern"]) expect(taken[name]?.[key], `${name} ${key}`).toBe(schema[key]);
+    }
   });
 
   it("take a problem as the web layer writes it, with and without field errors", () => {
