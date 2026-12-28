@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PERSON_EVERY, RETRY_MAX_MS, handleDelivery, retryDelayMs } from "../../src/adapters/events/delivery.js";
+import { LONG_RETRY_MAX_MS, PATIENT_DELIVERIES, PERSON_EVERY, PERSON_FROM, handleDelivery, retryDelayMs } from "../../src/adapters/events/delivery.js";
 import type { Delivery } from "../../src/adapters/events/delivery.js";
 import type { ReceivedEvent } from "../../src/domain/envelope.js";
 import { TenantNotReady } from "../../src/usecases/errors.js";
@@ -33,8 +33,13 @@ const eventText = (overrides: Record<string, unknown> = {}): string => JSON.stri
 describe("the wait before a redelivery", () => {
   it("doubles from one second up to thirty", () => {
     expect([1, 2, 3, 4, 5, 6].map(retryDelayMs)).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000]);
-    expect(retryDelayMs(400)).toBe(RETRY_MAX_MS);
+    expect(retryDelayMs(PATIENT_DELIVERIES)).toBe(30_000);
     expect(retryDelayMs(0)).toBe(1000);
+  });
+
+  it("grows on to ten minutes for an event that keeps failing, to leave time for the others", () => {
+    expect([1, 2, 3, 4, 5, 6].map((more) => retryDelayMs(PATIENT_DELIVERIES + more) / 60_000)).toEqual([1, 2, 4, 8, 10, 10]);
+    expect(retryDelayMs(100_000)).toBe(LONG_RETRY_MAX_MS);
   });
 });
 
@@ -75,17 +80,20 @@ describe("handling a delivery", () => {
   it("calls a person about once an hour for an event that keeps failing, whatever the reason", async () => {
     for (const error of [new Error("database down"), new TenantNotReady(TENANT_A)]) {
       const logger = new RecordingLogger();
-      for (const count of [PERSON_EVERY - 1, PERSON_EVERY, PERSON_EVERY + 1, 2 * PERSON_EVERY]) {
+      for (let count = 1; count <= PERSON_FROM + 2 * PERSON_EVERY + 1; count += 1) {
         const msg = message(eventText(), count);
         await expect(handleDelivery(msg, () => Promise.reject(error), logger)).resolves.toBe("retry");
         expect(msg.done).toEqual(["nak"]);
       }
       const calls = logger.lines.filter((line) => line.level === "error");
       expect(calls.map((line) => line.fields)).toEqual(
-        [PERSON_EVERY, 2 * PERSON_EVERY].map((deliveryCount) => expect.objectContaining({ needsPerson: true, eventId: eventId(1), tenantId: TENANT_A, deliveryCount }) as object),
+        [PERSON_FROM, PERSON_FROM + PERSON_EVERY, PERSON_FROM + 2 * PERSON_EVERY].map((deliveryCount) => expect.objectContaining({ needsPerson: true, eventId: eventId(1), tenantId: TENANT_A, deliveryCount }) as object),
       );
     }
-    expect(PERSON_EVERY * RETRY_MAX_MS).toBe(3_600_000);
+    const waited = (deliveries: number) => Array.from({ length: deliveries - 1 }, (_, index) => retryDelayMs(index + 1)).reduce((sum, ms) => sum + ms, 0) / 60_000;
+    expect(waited(PERSON_FROM)).toBeGreaterThan(50);
+    expect(waited(PERSON_FROM)).toBeLessThan(65);
+    expect(waited(PERSON_FROM + PERSON_EVERY) - waited(PERSON_FROM)).toBe(60);
   });
 
   it.each([

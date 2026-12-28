@@ -61,7 +61,9 @@ tried again while the service starts and serves the log.
 `TenantCreated` on `TENANTS` creates the tenant's schema in the consumer's transaction and is its first entry; on any
 other stream it is an ordinary event, so no publisher but tenants can make audit open a log. An event of a tenant
 without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 s) and comes again after its
-`TenantCreated`; until then the API answers `503 tenant_not_ready` with `Retry-After: 5`.
+`TenantCreated`; until then the API answers `503 tenant_not_ready` with `Retry-After: 5`. After twenty tries the wait
+grows on to ten minutes: the broker hands out what comes again before what is new, so tens of thousands of waiting events
+of one tenant would otherwise hold up everybody's.
 
 During an update it may be the version before that opens the log, with the migrations it knows, so all schemas are looked
 through again 30 s, 2 min and 10 min after the start (`src/adapters/postgres/schema-recheck.ts`). A registered tenant whose
@@ -95,9 +97,10 @@ only, the broker, and its own database.
 - **Broker.** The log stays readable. The consumers try again after 2, 4 ... 30 s, and the broker keeps their position,
   so the events published meanwhile are recorded once it is back. A Pod that stops finishes the event in hand and gives
   the others it had fetched back, for the next Pod; a broker that hangs cannot hold it up.
-- **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s
-  for as long as its stream keeps it (30 days). Nobody waits for one: the publishers never call audit. An event that still
-  fails after an hour calls a person, and again every hour, since it would be lost in the end.
+- **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s,
+  later every ten minutes, for as long as its stream keeps it (30 days). Nobody waits for one: the publishers never call
+  audit. After a long outage the last of the waiting events is therefore recorded up to ten minutes later. An event that
+  still fails after about an hour calls a person, and again every hour, since it would be lost in the end.
 - **Database.** A request fails with `503 database_unavailable` and `Retry-After: 5` when there is no connection within
   3 s (the database is down, starting or its pool is full) or a statement takes longer than
   `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement; when it says nothing at all (it hangs, or the network
