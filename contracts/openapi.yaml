@@ -511,8 +511,9 @@ components:
     AuditEntry:
       type: object
       description: |
-        One business event as audit recorded it, written once and never changed. It holds ids, no names of people and
-        no e-mail addresses: the events carry none.
+        One business event as audit recorded it, written once and never changed. Users are in it as ids, without a name
+        or an e-mail address. The `payload` may hold a text that somebody wrote: the question of a market, the name of an
+        organization or the reason of a suspension.
       required: [seq, eventId, eventType, source, subject, actor, occurredAt, recordedAt, correlationId, causationId, payload, prevHash, hash]
       properties:
         seq:
@@ -579,7 +580,7 @@ components:
       properties:
         valid:
           type: boolean
-          description: True when no entry of the piece is wrong, a tenant without entries included
+          description: True when no entry of the piece is wrong. A log without any entry has been emptied, since it begins with its first one; it is wrong at `seq` 1
         entries:
           type: integer
           minimum: 0

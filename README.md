@@ -38,8 +38,13 @@ A row of `audit_entries` in the tenant's own schema: `seq` (1, 2, 3 ... per tena
 `event_type`, `source`, `subject` (the event's main id: `marketId`, `depositId`, `withdrawalId`, `userId` or the
 tenant id, the first present), `actor` (who did it: `actorId`, `changedBy`, `closedBy`, `resolvedBy`, `userId` or
 `adminId` of the data, the first present, or `creatorId` when a market was opened or funded; else null), `occurred_at`
-(the CloudEvent time), `recorded_at`, `correlation_id`, `causation_id`, `payload` (the data as received; events carry
-ids, never names, so the log holds no personal data that it could never erase), `prev_hash` and `hash`.
+(the CloudEvent time), `recorded_at`, `correlation_id`, `causation_id`, `payload` (the data as received), `prev_hash` and
+`hash`.
+
+Users appear as ids only, without a name or an e-mail address: who an id belongs to is known in Keycloak alone, and an
+account deleted there leaves an id that says nothing. Three texts that people write do get into the log, and nobody can
+take them out again: the question of a market, the name of an organization and the reason of a suspension. They are no
+place for personal data.
 
 - **Append-only.** A trigger refuses UPDATE, DELETE and TRUNCATE on `audit_entries`, and no code path changes or removes
   an entry. The log is never purged; only the ids of long-handled events are (see [Events](#events)).
@@ -61,7 +66,9 @@ tried again while the service starts and serves the log.
 `TenantCreated` on `TENANTS` creates the tenant's schema in the consumer's transaction and is its first entry; on any
 other stream it is an ordinary event, so no publisher but tenants can make audit open a log. An event of a tenant
 without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 s) and comes again after its
-`TenantCreated`; until then the API answers `503 tenant_not_ready` with `Retry-After: 5`.
+`TenantCreated`; until then the API answers `503 tenant_not_ready` with `Retry-After: 5`. After twenty tries the wait
+grows on to ten minutes: the broker hands out what comes again before what is new, so tens of thousands of waiting events
+of one tenant would otherwise hold up everybody's.
 
 During an update it may be the version before that opens the log, with the migrations it knows, so all schemas are looked
 through again 30 s, 2 min and 10 min after the start (`src/adapters/postgres/schema-recheck.ts`). A registered tenant whose
@@ -95,8 +102,10 @@ only, the broker, and its own database.
 - **Broker.** The log stays readable. The consumers try again after 2, 4 ... 30 s, and the broker keeps their position,
   so the events published meanwhile are recorded once it is back. A Pod that stops finishes the event in hand and gives
   the others it had fetched back, for the next Pod; a broker that hangs cannot hold it up.
-- **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s
-  for as long as it takes. No event is given up, and nobody waits for one: the publishers never call audit.
+- **Recording an event.** A failure gives the message back to the broker, which delivers it again after 1, 2, 4 ... 30 s,
+  later every ten minutes, for as long as its stream keeps it (30 days). Nobody waits for one: the publishers never call
+  audit. After a long outage the last of the waiting events is therefore recorded up to ten minutes later. An event that
+  still fails after about an hour calls a person, and again every hour, since it would be lost in the end.
 - **Database.** A request fails with `503 database_unavailable` and `Retry-After: 5` when there is no connection within
   3 s (the database is down, starting or its pool is full) or a statement takes longer than
   `DATABASE_STATEMENT_TIMEOUT_MS`. The server ends the statement; when it says nothing at all (it hangs, or the network
@@ -114,7 +123,8 @@ only, the broker, and its own database.
   answered `429 tenant_busy`, so a busy organization slows down alone.
   The limit of verifications (see [API](#api)) keeps the most expensive request from using up the rest.
 - **What a person has to look at.** `needsPerson: true` stands in the error line of a message that was dropped, since it is
-  no event, and of an organization whose schema is gone. Such a line may come only once, so one is enough for an alert.
+  no event, of an organization whose schema is gone, and of an event that has failed for an hour. Such a line may come only
+  once, so one is enough for an alert.
 
 ## Layout
 

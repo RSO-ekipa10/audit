@@ -41,6 +41,9 @@ export interface ChainHead {
 /** Data keys naming the subject, in order of preference; the envelope's tenant id when none is there. */
 export const SUBJECT_KEYS = ["marketId", "depositId", "withdrawalId", "userId", "tenantId"] as const;
 
+/** Events about a person: a join through a share link names the market of the link as well. */
+export const PERSON_EVENTS: readonly string[] = ["si.chance.tenants.MemberJoined.v1"];
+
 /** Data keys naming who caused the event, in order of preference. A changed role has two people: `changedBy` changed that of `userId`. */
 export const ACTOR_KEYS = ["actorId", "changedBy", "closedBy", "resolvedBy", "userId", "adminId"] as const;
 
@@ -57,6 +60,9 @@ function firstText(data: JsonValue, keys: readonly string[]): string | null {
   return null;
 }
 
+const subjectOf = (event: ReceivedEvent): string =>
+  (PERSON_EVENTS.includes(event.type) ? firstText(event.data, ["userId"]) : null) ?? firstText(event.data, SUBJECT_KEYS) ?? event.tenantId;
+
 const actorOf = (event: ReceivedEvent): string | null =>
   firstText(event.data, ACTOR_KEYS) ?? (CREATOR_EVENTS.includes(event.type) ? firstText(event.data, ["creatorId"]) : null);
 
@@ -66,7 +72,7 @@ export function entryFields(event: ReceivedEvent, recordedAt: Date): EntryFields
     eventId: event.id,
     eventType: event.type,
     source: event.source,
-    subject: firstText(event.data, SUBJECT_KEYS) ?? event.tenantId,
+    subject: subjectOf(event),
     actor: actorOf(event),
     occurredAt: event.time ?? recordedAt,
     recordedAt,

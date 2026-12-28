@@ -136,8 +136,8 @@ describe("the running service while what it depends on fails", () => {
     const token = await keys.sign({ roles: ["tenant-admin"], organization: [TENANT_A], expiresIn: 7200 });
     const ask = async (path: string) => {
       const response = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${token}` } });
-      const body = (await response.json()) as { code?: string; items?: { eventId: string }[] };
-      return { status: response.status, code: body.code, retryAfter: response.headers.get("retry-after"), events: body.items?.map((entry) => entry.eventId) };
+      const body = (await response.json()) as { code?: string; detail?: string; items?: { eventId: string }[] };
+      return { status: response.status, code: body.code, detail: body.detail, retryAfter: response.headers.get("retry-after"), events: body.items?.map((entry) => entry.eventId) };
     };
     const metrics = async () => (await fetch(`http://127.0.0.1:${port("metrics")}/metrics`)).text();
     return { ask, metrics, stop, listeners: () => added().length };
@@ -207,6 +207,15 @@ describe("the running service while what it depends on fails", () => {
     await eventually(() => expect(logged("An idle database connection failed").length).toBeGreaterThan(0));
     expect(await ask("/health/live")).toMatchObject({ status: 200 });
     expect(exits).toEqual([]);
+  });
+
+  it("does not get ready while the broker refuses its consumers, but lives", async () => {
+    const [identity, { url }, nats] = [await keyServer(), await database("well"), broker()];
+    nats.creationError = { code: 400, err_code: 10_148, description: "consumer already exists" };
+    const { ask } = await start({ AUTH_JWKS_URL: identity.url, DATABASE_URL: url, NATS_URL: await nats.up() });
+
+    await eventually(async () => expect(await ask("/health/ready")).toMatchObject({ status: 503, code: "not_ready", detail: expect.stringContaining("audit-tenants") as string }));
+    expect(await ask("/health/live")).toMatchObject({ status: 200 });
   });
 
   it("starts once the database is ready for the migrations, which have no time limit", async () => {

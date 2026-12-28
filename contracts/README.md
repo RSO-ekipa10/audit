@@ -15,11 +15,11 @@ request, so a slow or failing audit never holds up a trade or a deposit.
 | `seq` | 1, 2, 3 ... per tenant without gaps, given when the entry is appended (under a lock per tenant) |
 | `eventId` | The CloudEvent `id`, unique per tenant: an event the broker delivers twice is one entry |
 | `eventType`, `source` | The CloudEvent `type` and `source`, whatever they are, a type audit never saw included |
-| `subject` | The event's main id: the first of `marketId`, `depositId`, `withdrawalId`, `userId` and `tenantId` in its data, in this order; else the tenant id |
+| `subject` | The event's main id: the first of `marketId`, `depositId`, `withdrawalId`, `userId` and `tenantId` in its data, in this order; `userId` for `MemberJoined`; else the tenant id. Until 28 December 2026 a `MemberJoined` through a share link had the link's market here, and entries are never rewritten: the `actor` finds those joins |
 | `actor` | Who did it: the first of `actorId`, `changedBy`, `closedBy`, `resolvedBy`, `userId` and `adminId` in the data; `creatorId` for `MarketOpened` and `MarketFunded`; else null. Until 26 December 2026 only `actorId`, `userId` and `adminId` counted, and entries are never rewritten: an older `MemberRoleChanged` names the member as the actor, `changedBy` in its `payload` is right |
 | `occurredAt`, `recordedAt` | The CloudEvent `time` (the recording time for an event without one), and when audit stored it |
 | `correlationId`, `causationId` | The CloudEvent extensions: they follow one business operation, such as a market's resolution and the payouts after it, across services |
-| `payload` | The event's `data` as it arrived. Events carry ids, never names or e-mail addresses |
+| `payload` | The event's `data` as it arrived. Users are in it as ids, without a name or an e-mail address. It also holds three texts that people write, for good: the `question` of a market, the `name` of an organization and the `reason` of a suspension |
 | `prevHash`, `hash` | The hash chain (below) |
 
 A message that is no CloudEvent with `specversion` `1.0`, an `id`, a `type`, a `source` and a UUID `tenantid` is

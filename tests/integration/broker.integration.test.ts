@@ -275,6 +275,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     const work = (parent: typeof created) => spans.filter(({ parentSpanId }) => parentSpanId === parent?.spanId).map(({ name }) => name);
     for (const span of [created, opened]) expect(span).toMatchObject({ traceId, parentSpanId: publishing, failed: false });
     expect(work(opened)).toEqual([
+      "SELECT shared.inbox",
       "pool.connect",
       "BEGIN",
       "SELECT shared.tenant_registry",

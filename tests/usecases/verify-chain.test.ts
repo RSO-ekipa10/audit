@@ -28,6 +28,7 @@ function serving(log: readonly AuditEntry[]) {
   let open = 0;
   const store: Store = {
     ping: () => Promise.resolve(),
+    wasProcessed: () => Promise.reject(new Error("a verification asks for no event")),
     purgeInbox: () => Promise.reject(new Error("a verification purges nothing")),
     tenantTransaction: async (_tenantId, work) => {
       seen.transactions += 1;
@@ -61,10 +62,10 @@ describe("verifying a log that nobody touched", () => {
     expect(await core.useCases.verifyChain(TENANT_A)).toEqual(INTACT(12));
   });
 
-  it("is valid with 0 entries for a tenant whose log is empty", async () => {
+  it("is broken at its first entry for a log that was emptied: none begins without one", async () => {
     const core = createCore();
     await core.store.tenantTransaction(TENANT_A, () => Promise.resolve(), { provisionAt: EVENT_TIME });
-    expect(await core.useCases.verifyChain(TENANT_A)).toEqual(INTACT(0));
+    expect(await core.useCases.verifyChain(TENANT_A)).toEqual(BROKEN_AT(1, 0));
   });
 
   it("is TenantNotReady for a tenant without a log", async () => {
@@ -151,6 +152,14 @@ describe("verifying a log piece by piece", () => {
     expect(await verify(log.slice(0, 3), headOf(log, 5))).toEqual(BROKEN_AT(5, 0));
     expect(await verify(log.filter(({ seq }) => seq !== 4), headOf(log, 4))).toEqual(BROKEN_AT(4, 0));
     expect(await verify(log, { seq: 4, hash: "f".repeat(64) })).toEqual(BROKEN_AT(4, 0));
+  });
+
+  it("names the entry it should start after when its fields were changed and its hash was left alone", async () => {
+    const { core, log } = await recorded(6);
+    for (const change of [{ payload: { marketId: "m-4", n: 5 } }, { actor: "somebody-else" }, { prevHash: "f".repeat(64) }, { prevHash: "none" }]) {
+      const changed = log.map((entry) => (entry.seq === 4 ? { ...entry, ...change } : entry));
+      expect(await verifyAuditChain(over(core.deps, serving(changed).store), TENANT_A, { after: headOf(log, 4) }), JSON.stringify(change)).toEqual(BROKEN_AT(4, 0));
+    }
   });
 
   it("ends early once nobody waits for the answer", async () => {

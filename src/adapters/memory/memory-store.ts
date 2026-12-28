@@ -36,6 +36,10 @@ export class MemoryStore implements Store {
     return run;
   }
 
+  wasProcessed(consumer: string, eventId: string): Promise<boolean> {
+    return Promise.resolve(this.processed.has(`${consumer} ${eventId}`));
+  }
+
   purgeInbox(olderThan: Date): Promise<number> {
     const old = [...this.processed].filter(([, at]) => at < olderThan);
     for (const [key] of old) this.processed.delete(key);

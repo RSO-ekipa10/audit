@@ -22,7 +22,7 @@ export type ChainedEntry = Omit<AuditEntry, "recordedAt">;
  * a missing actor, correlation or causation id is null.
  */
 export function canonicalEntry(entry: HashedFields): string {
-  return canonicalJson({
+  const fields = {
     seq: entry.seq,
     prev_hash: entry.prevHash,
     event_id: entry.eventId,
@@ -34,7 +34,9 @@ export function canonicalEntry(entry: HashedFields): string {
     correlation_id: entry.correlationId,
     causation_id: entry.causationId,
     payload: entry.payload,
-  });
+  };
+  // The payload counts its levels from 0, as when it was accepted.
+  return canonicalJson(fields, -1);
 }
 
 /** Lower-case hex SHA-256 of the previous hash's 32 bytes followed by the UTF-8 canonical text. */
@@ -42,6 +44,9 @@ export function computeHash(entry: HashedFields): string {
   if (!HEX_256.test(entry.prevHash)) throw new TypeError("prevHash must be 64 lower-case hex digits");
   return createHash("sha256").update(Buffer.from(entry.prevHash, "hex")).update(canonicalEntry(entry), "utf8").digest("hex");
 }
+
+/** Whether the stored hash is the one its fields give. */
+export const hashHolds = (entry: ChainedEntry): boolean => HEX_256.test(entry.prevHash) && computeHash(entry) === entry.hash;
 
 /** The first fault of an entry: a seq that does not follow, a link to the wrong predecessor, or a hash its fields do not give. */
 export type ChainBreak = "seq" | "prev_hash" | "hash";
@@ -52,8 +57,7 @@ export function findBreak(entry: ChainedEntry, previous: ChainHead | null): Chai
   const expectedPrev = previous === null ? GENESIS_HASH : previous.hash;
   if (entry.seq !== expectedSeq) return "seq";
   if (entry.prevHash !== expectedPrev || !HEX_256.test(entry.prevHash)) return "prev_hash";
-  if (!HEX_256.test(entry.hash) || computeHash(entry) !== entry.hash) return "hash";
-  return null;
+  return hashHolds(entry) ? null : "hash";
 }
 
 export interface VerifyResult {

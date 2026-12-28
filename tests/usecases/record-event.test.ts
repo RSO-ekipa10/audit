@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "../../src/adapters/memory/memory-store.js";
 import { GENESIS_HASH, verifyChain } from "../../src/domain/hash-chain.js";
+import { MAX_JSON_DEPTH } from "../../src/domain/json.js";
 import { CONSUMED_STREAMS } from "../../src/domain/streams.js";
 import { TenantNotReady } from "../../src/usecases/errors.js";
 import type { Store } from "../../src/usecases/ports.js";
@@ -69,6 +70,16 @@ describe("recording an event", () => {
     expect((await logOf(core))[1]).toMatchObject({ eventType: "si.chance.later.GadgetRetired.v4", subject: TENANT_A, actor: null, payload: [1, "x", { y: null }] });
   });
 
+  it("records data nested as deeply as a message may bring it", async () => {
+    const core = createCore();
+    await core.record(tenantCreated(TENANT_A, 1));
+    let data: object = {};
+    for (let level = 0; level < MAX_JSON_DEPTH; level += 1) data = { next: data };
+    await core.record(cloudEvent({ id: eventId(2), data }));
+
+    expect(await core.useCases.verifyChain(TENANT_A)).toMatchObject({ valid: true, entries: 2 });
+  });
+
   it("acknowledges a redelivery without a new entry, and logs that it did", async () => {
     const core = createCore();
     await core.record(tenantCreated(TENANT_A, 1));
@@ -78,6 +89,21 @@ describe("recording an event", () => {
 
     expect((await logOf(core)).map((entry) => entry.seq)).toEqual([1, 2]);
     expect(messages(core, "This consumer handled an event with this id before").map((line) => (line.fields as { eventId: string }).eventId)).toEqual([eventId(2), eventId(1)]);
+  });
+
+  it("begins no new log for an organization that has left when its events are read again, and waits for none", async () => {
+    const core = createCore();
+    const handled = new Set<string>();
+    // Its schema and its registry row are gone, as after a removal; the inbox has no tenant and keeps what it knew.
+    const store: Store = Object.assign(Object.create(core.store) as Store, { wasProcessed: (consumer: string, id: string) => Promise.resolve(handled.has(`${consumer} ${id}`)) });
+    for (const n of [1, 2]) handled.add(`audit-tenants ${eventId(n)}`);
+    const handler = recordEventHandler({ ...core.deps, store }, "audit-tenants");
+
+    await handler(receivedEvent(tenantCreated(TENANT_A, 1)));
+    await handler(receivedEvent({ id: eventId(2) }));
+
+    await expect(core.store.tenantTransaction(TENANT_A, () => Promise.resolve())).rejects.toBeInstanceOf(TenantNotReady);
+    expect(messages(core, "This consumer handled")).toHaveLength(2);
   });
 
   it("keeps one entry for an id another consumer recorded first, and leaves no gap", async () => {
@@ -141,6 +167,7 @@ describe("recording an event", () => {
     let failCommit = true;
     const store: Store = {
       ping: () => memory.ping(),
+      wasProcessed: (consumer, id) => memory.wasProcessed(consumer, id),
       purgeInbox: (olderThan) => memory.purgeInbox(olderThan),
       tenantTransaction: (tenantId, work, options) =>
         memory.tenantTransaction(
