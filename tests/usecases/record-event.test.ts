@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "../../src/adapters/memory/memory-store.js";
 import { GENESIS_HASH, verifyChain } from "../../src/domain/hash-chain.js";
+import { MAX_JSON_DEPTH } from "../../src/domain/json.js";
 import { CONSUMED_STREAMS } from "../../src/domain/streams.js";
 import { TenantNotReady } from "../../src/usecases/errors.js";
 import type { Store } from "../../src/usecases/ports.js";
@@ -67,6 +68,16 @@ describe("recording an event", () => {
     await core.record(tenantCreated(TENANT_A, 1));
     await core.record(cloudEvent({ id: eventId(2), type: "si.chance.later.GadgetRetired.v4", source: "/chance/later", data: [1, "x", { y: null }] }));
     expect((await logOf(core))[1]).toMatchObject({ eventType: "si.chance.later.GadgetRetired.v4", subject: TENANT_A, actor: null, payload: [1, "x", { y: null }] });
+  });
+
+  it("records data nested as deeply as a message may bring it", async () => {
+    const core = createCore();
+    await core.record(tenantCreated(TENANT_A, 1));
+    let data: object = {};
+    for (let level = 0; level < MAX_JSON_DEPTH; level += 1) data = { next: data };
+    await core.record(cloudEvent({ id: eventId(2), data }));
+
+    expect(await core.useCases.verifyChain(TENANT_A)).toMatchObject({ valid: true, entries: 2 });
   });
 
   it("acknowledges a redelivery without a new entry, and logs that it did", async () => {

@@ -216,6 +216,10 @@ describe("GET /v1/audit", () => {
     [`correlationId=${"x".repeat(256)}`, "correlationId"],
     ["subject=", "subject"],
     ["type=", "type"],
+    // PostgreSQL refuses a NUL, which would be a 500.
+    ["actor=%00", "actor"],
+    ["subject=a%00b", "subject"],
+    ["type=t-1,%00", "type"],
     [Array.from({ length: 21 }, (_, n) => `type=t-${n}`).join("&"), "type"],
     [`type=${Array.from({ length: 21 }, (_, n) => `t-${n}`).join(",")}`, "type"],
   ])("answers 400 for ?%s and names the field", async (query, field) => {

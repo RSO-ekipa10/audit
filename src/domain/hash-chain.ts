@@ -22,7 +22,7 @@ export type ChainedEntry = Omit<AuditEntry, "recordedAt">;
  * a missing actor, correlation or causation id is null.
  */
 export function canonicalEntry(entry: HashedFields): string {
-  return canonicalJson({
+  const fields = {
     seq: entry.seq,
     prev_hash: entry.prevHash,
     event_id: entry.eventId,
@@ -34,7 +34,9 @@ export function canonicalEntry(entry: HashedFields): string {
     correlation_id: entry.correlationId,
     causation_id: entry.causationId,
     payload: entry.payload,
-  });
+  };
+  // The payload counts its levels from 0, as when it was accepted.
+  return canonicalJson(fields, -1);
 }
 
 /** Lower-case hex SHA-256 of the previous hash's 32 bytes followed by the UTF-8 canonical text. */

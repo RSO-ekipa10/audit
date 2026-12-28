@@ -1,4 +1,5 @@
 import type { AuditEntry } from "../domain/audit-entry.js";
+import { isStorableText } from "../domain/json.js";
 import { ValidationFailed } from "./errors.js";
 import type { FieldError } from "./errors.js";
 import type { EntryQuery, UseCaseDeps } from "./ports.js";
@@ -58,8 +59,8 @@ function timeField(field: string, value: string | undefined, errors: FieldError[
 
 function textField(field: string, value: string | undefined, errors: FieldError[]): string | null {
   if (value === undefined) return null;
-  if (value.length >= 1 && value.length <= TEXT_MAX_LENGTH) return value;
-  errors.push({ field, message: `must be 1 to ${TEXT_MAX_LENGTH} characters` });
+  if (value.length >= 1 && value.length <= TEXT_MAX_LENGTH && isStorableText(value)) return value;
+  errors.push({ field, message: `must be 1 to ${TEXT_MAX_LENGTH} characters, none of them NUL` });
   return null;
 }
 
@@ -67,7 +68,9 @@ function textField(field: string, value: string | undefined, errors: FieldError[
 function typesField(input: readonly string[] | undefined, errors: FieldError[]): string[] {
   const types = [...new Set((input ?? []).flatMap((item) => item.split(",").map((part) => part.trim())).filter((part) => part !== ""))];
   if (types.length > MAX_TYPES) errors.push({ field: "type", message: `at most ${MAX_TYPES} event types` });
-  if (types.some((type) => type.length > TEXT_MAX_LENGTH)) errors.push({ field: "type", message: `each event type is at most ${TEXT_MAX_LENGTH} characters` });
+  if (types.some((type) => type.length > TEXT_MAX_LENGTH || !isStorableText(type))) {
+    errors.push({ field: "type", message: `each event type is at most ${TEXT_MAX_LENGTH} characters, none of them NUL` });
+  }
   return types;
 }
 
