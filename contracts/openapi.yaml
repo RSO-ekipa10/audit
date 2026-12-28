@@ -579,7 +579,7 @@ components:
       properties:
         valid:
           type: boolean
-          description: True when no entry of the piece is wrong, a tenant without entries included
+          description: True when no entry of the piece is wrong. A log without any entry has been emptied, since it begins with its first one; it is wrong at `seq` 1
         entries:
           type: integer
           minimum: 0

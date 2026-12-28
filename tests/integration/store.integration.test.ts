@@ -93,17 +93,31 @@ describe("recording an event", () => {
     await consumer("audit-markets")(eventOf(id, 96));
     await pool.query(`ALTER SCHEMA ${schema} RENAME TO lost`);
 
-    // Again by the same consumer, and by one that was made anew and starts at the first message of the stream.
-    for (const name of ["audit-tenants", "audit-again"]) await expect(consumer(name)(created(id, 95)), name).rejects.toThrow("has to be restored");
+    // The same consumer finds it in its inbox and is done; one that never saw it has to wait.
+    await consumer("audit-tenants")(created(id, 95));
+    await expect(consumer("audit-again")(created(id, 95))).rejects.toThrow("has to be restored");
     expect([await schemas(id), await registryRows(id), await inboxRows("audit-again", 95)]).toEqual([0, 1, 0]);
     // As a restore that has only begun leaves it.
     await pool.query(`CREATE SCHEMA ${schema}`);
-    await expect(consumer("audit-tenants")(created(id, 95))).rejects.toThrow("has to be restored");
+    await expect(consumer("audit-again")(created(id, 95))).rejects.toThrow("has to be restored");
 
     await pool.query(`DROP SCHEMA ${schema}`);
     await pool.query(`ALTER SCHEMA lost RENAME TO ${schema}`);
     await consumer("audit-again")(created(id, 95));
     expect((await logOf(id)).map((entry) => entry.eventId)).toEqual([eventId(95), eventId(96)]);
+  });
+
+  it("the events of an organization that was removed make no new log when they are read again", async () => {
+    const id = tenant(22);
+    await consumer("audit-tenants")(created(id, 97));
+    await consumer("audit-markets")(eventOf(id, 98));
+    await pool.query(`DROP SCHEMA "${tenantSchemaName(id)}" CASCADE`);
+    await pool.query("DELETE FROM shared.tenant_registry WHERE tenant_id = $1", [id]);
+
+    await consumer("audit-tenants")(created(id, 97));
+    await consumer("audit-markets")(eventOf(id, 98));
+
+    expect([await schemas(id), await registryRows(id)]).toEqual([0, 0]);
   });
 
   it("a redelivery adds nothing, and an id another consumer recorded is skipped without a gap", async () => {

@@ -9,7 +9,8 @@ import type { ConsumedEventHandler, UseCaseDeps } from "./ports.js";
 
 /**
  * The handler of one durable consumer, `consumer` being its inbox name. A redelivery finds its inbox row and changes
- * nothing. An event of a tenant without a schema throws TenantNotReady, which rolls the inbox row back too, so the
+ * nothing, also when its tenant has left since: a TenantCreated read again would begin a new, empty log, and any other
+ * event would wait for a log that never comes. An event of a tenant without a schema throws TenantNotReady, which rolls the inbox row back too, so the
  * broker delivers it again after the tenant's TenantCreated. Only with `provisionTenants` (the TENANTS stream) does
  * TenantCreated create the schema; on any other stream it is an ordinary event, so no other publisher can make audit
  * create logs for tenants that do not exist.
@@ -20,13 +21,13 @@ export function recordEventHandler(deps: UseCaseDeps, consumer: string, options:
     const now = deps.clock.now();
     // With the id of the request behind it, so one search finds that request in every service's log.
     const about = { eventId: event.id, eventType: event.type, tenantId: event.tenantId, consumer, ...(event.correlationId !== null && { correlationId: event.correlationId }) };
+    const handledBefore = () => deps.logger.info(about, "This consumer handled an event with this id before; acknowledged without a new entry");
+    if (await deps.store.wasProcessed(consumer, event.id)) return handledBefore();
     await deps.store.tenantTransaction(
       event.tenantId,
       async ({ inbox, entries }) => {
-        if (!(await inbox.markProcessed(consumer, { id: event.id, type: event.type }, now))) {
-          deps.logger.info(about, "This consumer handled an event with this id before; acknowledged without a new entry");
-          return;
-        }
+        // Again, now that it counts: the same event may be in work twice.
+        if (!(await inbox.markProcessed(consumer, { id: event.id, type: event.type }, now))) return handledBefore();
         const entry = await entries.append((head) => buildEntry(event, now, head));
         // Another stream delivered the same id first: the log keeps one entry per event id.
         if (entry === null) {

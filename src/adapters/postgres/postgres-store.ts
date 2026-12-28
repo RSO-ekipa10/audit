@@ -34,6 +34,11 @@ export class PostgresStore implements Store {
     );
   }
 
+  async wasProcessed(consumer: string, eventId: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query("SELECT 1 FROM shared.inbox WHERE consumer = $1 AND event_id = $2", [consumer, eventId]);
+    return (rowCount ?? 0) > 0;
+  }
+
   purgeInbox(olderThan: Date): Promise<number> {
     return purgeInbox(this.pool, olderThan);
   }

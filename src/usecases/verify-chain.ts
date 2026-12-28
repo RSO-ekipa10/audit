@@ -33,8 +33,8 @@ export interface VerifiedPiece extends VerifyResult {
  *
  * The log is read a page at a time and each page in a transaction of its own, so a check borrows a pooled connection per
  * page and never keeps one for its whole length; the consumers and the readiness probe always find one. Entries appended
- * meanwhile are checked when the read reaches them. A log without entries is valid; a tenant without a log is
- * TenantNotReady.
+ * meanwhile are checked when the read reaches them. A log begins together with its first entry, so one without entries
+ * has been emptied and is broken at seq 1; a tenant without a log is TenantNotReady.
  */
 export async function verifyAuditChain(deps: UseCaseDeps, tenantId: string, options: VerifyOptions = {}): Promise<VerifiedPiece> {
   const { after = null, signal, maxEntries = VERIFY_MAX_ENTRIES, pageSize = VERIFY_PAGE_SIZE } = options;
@@ -60,5 +60,6 @@ export async function verifyAuditChain(deps: UseCaseDeps, tenantId: string, opti
     more = page.length >= limit;
   } while (more && left > 0 && !signal?.aborted);
   if (more && !signal?.aborted) more = (await read(checkedTo(), 1)).length > 0;
+  if (verifier.last === null && !signal?.aborted) return { valid: false, entries: 0, brokenAtSeq: 1, next: null };
   return { ...verifier.result(), next: more ? verifier.last : null };
 }

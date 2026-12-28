@@ -28,6 +28,7 @@ function serving(log: readonly AuditEntry[]) {
   let open = 0;
   const store: Store = {
     ping: () => Promise.resolve(),
+    wasProcessed: () => Promise.reject(new Error("a verification asks for no event")),
     purgeInbox: () => Promise.reject(new Error("a verification purges nothing")),
     tenantTransaction: async (_tenantId, work) => {
       seen.transactions += 1;
@@ -61,10 +62,10 @@ describe("verifying a log that nobody touched", () => {
     expect(await core.useCases.verifyChain(TENANT_A)).toEqual(INTACT(12));
   });
 
-  it("is valid with 0 entries for a tenant whose log is empty", async () => {
+  it("is broken at its first entry for a log that was emptied: none begins without one", async () => {
     const core = createCore();
     await core.store.tenantTransaction(TENANT_A, () => Promise.resolve(), { provisionAt: EVENT_TIME });
-    expect(await core.useCases.verifyChain(TENANT_A)).toEqual(INTACT(0));
+    expect(await core.useCases.verifyChain(TENANT_A)).toEqual(BROKEN_AT(1, 0));
   });
 
   it("is TenantNotReady for a tenant without a log", async () => {
