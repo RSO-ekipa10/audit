@@ -113,6 +113,8 @@ only, the broker, and its own database.
   One organization gets at most `MAX_REQUESTS_IN_FLIGHT_PER_TENANT` of these places, by default half; its next request is
   answered `429 tenant_busy`, so a busy organization slows down alone.
   The limit of verifications (see [API](#api)) keeps the most expensive request from using up the rest.
+- **What a person has to look at.** `needsPerson: true` stands in the error line of a message that was dropped, since it is
+  no event, and of an organization whose schema is gone. Such a line may come only once, so one is enough for an alert.
 
 ## Layout
 

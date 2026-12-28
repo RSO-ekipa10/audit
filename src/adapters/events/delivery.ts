@@ -44,7 +44,7 @@ async function settle(delivery: Delivery, handler: ConsumedEventHandler, logger:
   // Only the subject and the reason are logged, never the body: it is no valid event and could hold anything.
   const drop = (why: string): DeliveryResult => {
     handling.failed(new NotAnEvent(why));
-    logger.error({ subject: delivery.subject }, `${why}; dropping it`);
+    logger.error({ needsPerson: true, subject: delivery.subject }, `${why}; dropping it`);
     delivery.term(why);
     return "dropped";
   };

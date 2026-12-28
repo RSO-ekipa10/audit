@@ -197,7 +197,7 @@ describe("the four durable consumers over NATS and PostgreSQL", () => {
     });
 
     const dropped = linesSince(mark, "error");
-    expect(dropped.map((line) => line.fields)).toEqual([{ subject: `chance.markets.Broken.${id}` }, { subject: `chance.markets.Broken.${id}` }]);
+    expect(dropped.map((line) => line.fields)).toEqual([1, 2].map(() => ({ needsPerson: true, subject: `chance.markets.Broken.${id}` })));
     expect(JSON.stringify(logger.lines.slice(mark))).not.toContain("do-not-log");
   });
 

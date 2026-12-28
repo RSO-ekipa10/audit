@@ -95,7 +95,7 @@ describe("handling a delivery", () => {
     expect(handled).toBe(false);
     expect(msg.done).toEqual(["term"]);
     expect(msg.reason).toContain(reason);
-    expect(logger.lines).toEqual([{ level: "error", fields: { subject: msg.subject }, message: expect.stringContaining(reason) as string }]);
+    expect(logger.lines).toEqual([{ level: "error", fields: { needsPerson: true, subject: msg.subject }, message: expect.stringContaining(reason) as string }]);
   });
 
   it("acknowledges an event of a type nobody knows like any other", async () => {

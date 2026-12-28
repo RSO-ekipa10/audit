@@ -149,7 +149,7 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, directories: 
       for (const { schema, there } of await listTenantSchemas(client)) {
         if (signal?.aborted) break;
         if (!there) {
-          logger.error({ schema }, "The schema of a registered tenant is gone or incomplete; it has to be restored");
+          logger.error({ needsPerson: true, schema }, "The schema of a registered tenant is gone or incomplete; it has to be restored");
           continue;
         }
         try {
