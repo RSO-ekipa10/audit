@@ -34,8 +34,8 @@ channels:
   tenants:
     address: chance.tenants.{event}.{tenantId}
     description: |
-      Stream `TENANTS`, subjects `chance.tenants.>`, from tenants. Known events: TenantCreated, MemberJoined,
-      MemberRoleChanged. TenantCreated also makes the tenant's schema.
+      Stream `TENANTS`, subjects `chance.tenants.>`, from tenants. Known events: TenantCreated, TenantSuspended,
+      TenantReactivated, MemberJoined, MemberRoleChanged. TenantCreated also makes the tenant's schema.
     parameters:
       event:
         description: The event's name, e.g. TenantCreated
@@ -61,7 +61,7 @@ channels:
     address: chance.markets.{event}.{tenantId}
     description: |
       Stream `MARKETS`, subjects `chance.markets.>`, from markets. Known events: MarketOpened, MarketClosed,
-      MarketResolved.
+      MarketResolved, ShareLinkCreated, ShareLinkRevoked.
     parameters:
       event:
         description: The event's name, e.g. MarketOpened
@@ -74,8 +74,7 @@ channels:
     address: chance.trading.{event}.{tenantId}
     description: |
       Stream `TRADING`, subjects `chance.trading.>`, from trading. Known events: MarketFunded, TradeExecuted,
-      MarketSettled, WithdrawalRefunded; trading's internal ledger events are never published. While trading is being
-      built the stream may be missing: audit logs that and asks again.
+      MarketSettled, WithdrawalRefunded; trading's internal ledger events are never published.
     parameters:
       event:
         description: The event's name, e.g. TradeExecuted
