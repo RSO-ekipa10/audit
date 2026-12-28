@@ -46,7 +46,7 @@ export class PostgresStore implements Store {
  * 10 s. So nothing holds one of the few connections for good.
  */
 export function createPool(connectionString: string, max: number, statementTimeoutMs = 5000): pg.Pool {
-  return new pg.Pool({
+  const pool = new pg.Pool({
     connectionString,
     max,
     connectionTimeoutMillis: 3000,
@@ -55,7 +55,16 @@ export function createPool(connectionString: string, max: number, statementTimeo
     query_timeout: statementTimeoutMs + 1000,
     idle_in_transaction_session_timeout: Math.max(10_000, 2 * statementTimeoutMs),
   });
+  return neverWithoutListener(pool);
+}
+
+/**
+ * The pool stops listening to a client as it hands it out, and withClient begins a moment later. PostgreSQL can end a new
+ * connection right between the two, and an error nobody listens to ends the process. The next statement fails anyway.
+ */
+function neverWithoutListener(pool: pg.Pool): pg.Pool {
+  return pool.on("connect", (client) => void client.on("error", () => undefined));
 }
 
 /** One connection without those limits: a migration, or the wait for another instance's, may take longer. */
-export const createMigrationPool = (connectionString: string): pg.Pool => new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 3000 });
+export const createMigrationPool = (connectionString: string): pg.Pool => neverWithoutListener(new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 3000 }));
