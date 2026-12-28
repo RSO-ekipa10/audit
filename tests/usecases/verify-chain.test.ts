@@ -153,6 +153,14 @@ describe("verifying a log piece by piece", () => {
     expect(await verify(log, { seq: 4, hash: "f".repeat(64) })).toEqual(BROKEN_AT(4, 0));
   });
 
+  it("names the entry it should start after when its fields were changed and its hash was left alone", async () => {
+    const { core, log } = await recorded(6);
+    for (const change of [{ payload: { marketId: "m-4", n: 5 } }, { actor: "somebody-else" }, { prevHash: "f".repeat(64) }, { prevHash: "none" }]) {
+      const changed = log.map((entry) => (entry.seq === 4 ? { ...entry, ...change } : entry));
+      expect(await verifyAuditChain(over(core.deps, serving(changed).store), TENANT_A, { after: headOf(log, 4) }), JSON.stringify(change)).toEqual(BROKEN_AT(4, 0));
+    }
+  });
+
   it("ends early once nobody waits for the answer", async () => {
     const { core, log } = await recorded(10);
     const { store, seen } = serving(log);

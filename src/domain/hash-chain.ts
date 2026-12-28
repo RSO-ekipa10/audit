@@ -43,6 +43,9 @@ export function computeHash(entry: HashedFields): string {
   return createHash("sha256").update(Buffer.from(entry.prevHash, "hex")).update(canonicalEntry(entry), "utf8").digest("hex");
 }
 
+/** Whether the stored hash is the one its fields give. */
+export const hashHolds = (entry: ChainedEntry): boolean => HEX_256.test(entry.prevHash) && computeHash(entry) === entry.hash;
+
 /** The first fault of an entry: a seq that does not follow, a link to the wrong predecessor, or a hash its fields do not give. */
 export type ChainBreak = "seq" | "prev_hash" | "hash";
 
@@ -52,8 +55,7 @@ export function findBreak(entry: ChainedEntry, previous: ChainHead | null): Chai
   const expectedPrev = previous === null ? GENESIS_HASH : previous.hash;
   if (entry.seq !== expectedSeq) return "seq";
   if (entry.prevHash !== expectedPrev || !HEX_256.test(entry.prevHash)) return "prev_hash";
-  if (!HEX_256.test(entry.hash) || computeHash(entry) !== entry.hash) return "hash";
-  return null;
+  return hashHolds(entry) ? null : "hash";
 }
 
 export interface VerifyResult {
