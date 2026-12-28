@@ -22,6 +22,12 @@ describe("the subject", () => {
     expect(fieldsOf({ data }).subject).toBe(subject);
   });
 
+  it("is the member who joined, also through a market's share link", () => {
+    const type = "si.chance.tenants.MemberJoined.v1";
+    expect(fieldsOf({ type, data: { tenantId: "t", userId: "u", marketId: "m", via: "share_link" } }).subject).toBe("u");
+    expect(fieldsOf({ type, data: { tenantId: "t", marketId: "m" } }).subject).toBe("m");
+  });
+
   it("falls back to the envelope's tenant id: data without those keys, or data that is not an object", () => {
     for (const data of [{ question: "Q?" }, {}, [MARKET_ID], MARKET_ID, 5]) expect(fieldsOf({ data }).subject).toBe(TENANT_A);
   });
