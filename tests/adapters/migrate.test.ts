@@ -11,14 +11,15 @@ import { RecordingLogger, TENANT_A } from "../support/harness.js";
 const SCHEMA_A = `tenant_${TENANT_A.replaceAll("-", "")}`;
 const NOW = new Date("2026-11-01T10:00:00.000Z");
 
-/** A client that records each statement and answers the two reads the runner makes. */
-function recordingDb(recorded: { version: string; checksum: string }[] = []) {
+/** A client that records each statement and answers the reads the runner makes. */
+function recordingDb(recorded: { version: string; checksum: string }[] = [], registered: { schema: string; there: boolean }[] = []) {
   const statements: { sql: string; values: unknown[] | undefined; limitMs?: number | undefined }[] = [];
   const db = {
     query: (statement: string | { text: string; values: unknown[]; query_timeout?: number }, given?: unknown[]) => {
       const { text: sql, values, query_timeout: limitMs } = typeof statement === "string" ? { text: statement, values: given } : statement;
       statements.push({ sql, values, limitMs });
       if (sql.startsWith("SELECT version, checksum")) return Promise.resolve({ rows: recorded });
+      if (sql.startsWith("SELECT schema_name")) return Promise.resolve({ rows: registered });
       if (sql.includes("current_setting('search_path')")) return Promise.resolve({ rows: [{ path: '"$user", public' }] });
       return Promise.resolve({ rows: [] });
     },
@@ -82,6 +83,7 @@ describe("provisionTenantSchema", () => {
       // Before the lock: a starting instance may hold it for longer than a request's statement gets.
       "SET LOCAL statement_timeout = 30000",
       "SELECT pg_advisory_xact_lock($1)",
+      expect.stringContaining("FROM shared.tenant_registry"),
       `CREATE SCHEMA IF NOT EXISTS "${SCHEMA_A}"`,
       `CREATE TABLE IF NOT EXISTS "${SCHEMA_A}".schema_migrations`,
       `SELECT version, checksum FROM "${SCHEMA_A}".schema_migrations`,
@@ -112,6 +114,13 @@ describe("provisionTenantSchema", () => {
 
     expect(statements.filter(({ sql }) => sql.startsWith("CREATE TABLE a") || sql.startsWith("CREATE TABLE b"))).toEqual([]);
     expect(statements.at(-1)?.sql).toContain("ON CONFLICT (tenant_id) DO NOTHING");
+  });
+
+  it("fails for a registered tenant whose schema is gone, before it makes anything", async () => {
+    const { db, statements } = recordingDb([], [{ schema: SCHEMA_A, there: false }]);
+
+    await expect(provisionTenantSchema(db, TENANT_A, NOW, new RecordingLogger(), dirs())).rejects.toThrow(`The schema ${SCHEMA_A} of a registered tenant is gone`);
+    expect(statements.filter(({ sql }) => /^(CREATE|INSERT)/.test(sql))).toEqual([]);
   });
 
   it("stops when an applied file was changed afterwards", async () => {

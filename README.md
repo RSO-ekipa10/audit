@@ -65,8 +65,9 @@ without a schema is negatively acknowledged with a growing wait (1, 2, 4 ... 30 
 
 During an update it may be the version before that opens the log, with the migrations it knows, so all schemas are looked
 through again 30 s, 2 min and 10 min after the start (`src/adapters/postgres/schema-recheck.ts`). A registered tenant whose
-schema is gone gets no new one: an empty log verifies as valid, and the loss would never show. An error in the service's
-log names the schema to restore, and the tenant's events wait on the broker.
+schema is gone gets no new one, not from its `TenantCreated` either should that come again: an empty log verifies as valid,
+and the loss would never show. An error in the service's log names the schema to restore, and the tenant's events wait on
+the broker.
 
 Two Pods may run. They share the four consumers: the broker hands each message to one of them, and to the other when the
 first is gone or silent for a minute. The inbox and the unique event id keep every event to one entry, also when both

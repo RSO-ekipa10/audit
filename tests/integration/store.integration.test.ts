@@ -86,6 +86,26 @@ describe("recording an event", () => {
     expect(await schemas(id)).toBe(0);
   });
 
+  it("a TenantCreated that comes again makes no empty log in the place of a lost one, and fails until that one is restored", async () => {
+    const id = tenant(21);
+    const schema = `"${tenantSchemaName(id)}"`;
+    await consumer("audit-tenants")(created(id, 95));
+    await consumer("audit-markets")(eventOf(id, 96));
+    await pool.query(`ALTER SCHEMA ${schema} RENAME TO lost`);
+
+    // Again by the same consumer, and by one that was made anew and starts at the first message of the stream.
+    for (const name of ["audit-tenants", "audit-again"]) await expect(consumer(name)(created(id, 95)), name).rejects.toThrow("has to be restored");
+    expect([await schemas(id), await registryRows(id), await inboxRows("audit-again", 95)]).toEqual([0, 1, 0]);
+    // As a restore that has only begun leaves it.
+    await pool.query(`CREATE SCHEMA ${schema}`);
+    await expect(consumer("audit-tenants")(created(id, 95))).rejects.toThrow("has to be restored");
+
+    await pool.query(`DROP SCHEMA ${schema}`);
+    await pool.query(`ALTER SCHEMA lost RENAME TO ${schema}`);
+    await consumer("audit-again")(created(id, 95));
+    expect((await logOf(id)).map((entry) => entry.eventId)).toEqual([eventId(95), eventId(96)]);
+  });
+
   it("a redelivery adds nothing, and an id another consumer recorded is skipped without a gap", async () => {
     const id = tenant(4);
     const [tenants, payments] = [consumer("audit-tenants"), consumer("audit-payments")];
