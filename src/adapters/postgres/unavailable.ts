@@ -1,7 +1,8 @@
 // 57014 is the statement timeout, 25P03 the one of an idle transaction, 40P01 a deadlock that ended with this side giving
-// way, 57P0x a server that stops or starts, 53300 one without a free connection; the rest are Node's, from the socket.
+// way, 57P0x a server that stops or starts, 53300 one without a free connection. While a restored database takes the place
+// of this one, it lets nobody in (55000) and for a moment has another name (3D000). The rest are Node's, from the socket.
 const CODES: ReadonlySet<string> = new Set([
-  "57014", "25P03", "40P01", "57P01", "57P02", "57P03", "53300",
+  "57014", "25P03", "40P01", "57P01", "57P02", "57P03", "53300", "55000", "3D000",
   "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH",
 ]);
 
