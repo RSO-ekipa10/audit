@@ -14,7 +14,7 @@ services:
     environment:
       POSTGRES_DB: audit
       POSTGRES_USER: audit
-      POSTGRES_PASSWORD: audit # hooks:allow local development only
+      POSTGRES_PASSWORD: audit # local development only
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -48,7 +48,7 @@ services:
       # broker are the real ones above.
       APP_ENV: local
       PORT: "8080"
-      DATABASE_URL: postgres://audit:audit@postgres:5432/audit # hooks:allow local development only
+      DATABASE_URL: postgres://audit:audit@postgres:5432/audit # local development only
       NATS_URL: nats://nats:4222
       AUTH_JWKS_URL: http://host.docker.internal:8081/realms/chance/protocol/openid-connect/certs
     extra_hosts:
